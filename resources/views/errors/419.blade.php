@@ -1,0 +1,1 @@
+@include('errors.minimal', ['code' => 419, 'heading' => 'Session expired', 'message' => 'Your session timed out before the form was sent. Nothing was saved. Go back, refresh the page and try again.'])

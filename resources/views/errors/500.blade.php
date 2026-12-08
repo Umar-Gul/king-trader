@@ -1,0 +1,1 @@
+@include('errors.minimal', ['code' => 500, 'heading' => 'Something went wrong', 'message' => 'The action could not be completed and nothing was half-saved. Please try again, and tell the administrator if it keeps happening.'])

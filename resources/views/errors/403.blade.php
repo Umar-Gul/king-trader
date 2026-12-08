@@ -1,0 +1,1 @@
+@include('errors.minimal', ['code' => 403, 'heading' => 'Access not allowed', 'message' => $exception->getMessage() ?: 'You do not have permission to open this page. Ask an administrator if you need access.'])

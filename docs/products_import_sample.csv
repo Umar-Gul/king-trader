@@ -1,0 +1,13 @@
+name,sku,category,unit,purchase_price,wholesale_price,reorder_level,has_expiry,manufacturer,opening_qty,batch_no,expiry_date,notes
+Sanitary Pad (Kue Tex),,Surgical Disposables,Pack,80,,,yes,,,,,Inv 25857
+Liquid Paraffin Skin 30ml,,Medicines,Bottle,320,,,yes,,,,,Inv 25857
+Redivac Drain 14 Size,,Surgical Disposables,Piece,340,,,yes,,,,,Inv 25857 (Redon Bottle)
+Redivac Drain 16 Size,,Surgical Disposables,Piece,340,,,yes,,,,,Inv 25857 (Redon Bottle)
+Dignity Sheet (China),,Surgical Disposables,Piece,39,,,yes,,,,,Inv 25857
+Haemacel Infusion (Haemaccel),,Injections & IV Fluids,Bottle,980.4,,,yes,,,,,Inv 3399
+Chest Tube 28,,Surgical Disposables,Piece,210,,,yes,,,,,Cash Memo 636
+Chest Tube 24,,Surgical Disposables,Piece,210,,,yes,,,,,Cash Memo 636
+Chest Tube 26,,Surgical Disposables,Piece,210,,,yes,,,,,Cash Memo 636
+Epidural Kit Single Lumen (16 + 18),,Surgical Disposables,Set,3350,,,yes,,,,,Cash Memo 636
+Prolene 2/0 Round Body Demetech,,Surgical Disposables,Box,3700,,,yes,,,,,Inv 25857
+Ketamine inj (Calyperol 100mg/2ml),,Injections & IV Fluids,Vial,600,,,yes,,,,,Inv 8869; Inv 8870
