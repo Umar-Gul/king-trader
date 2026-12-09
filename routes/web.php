@@ -1,5 +1,6 @@
 <?php
-
+use App\Http\Controllers\DemandListController;
+use App\Http\Controllers\DemandImportController;
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CategoryController;
@@ -13,6 +14,7 @@ use App\Http\Controllers\ProductImportController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\PurchaseReturnController;
+use App\Http\Controllers\QuickPurchaseController;
 use App\Http\Controllers\SaleController;
 use App\Http\Controllers\SaleReturnController;
 use App\Http\Controllers\SettingsController;
@@ -22,6 +24,7 @@ use App\Http\Middleware\CheckPermission;
 use App\Http\Middleware\EnsureUserActive;
 use App\Services\ReportService;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\PriceListController;
 
 Route::redirect('/', '/dashboard');
 
@@ -44,8 +47,15 @@ Route::middleware(['auth', EnsureUserActive::class])->group(function () {
         Route::resource('categories', CategoryController::class)->except(['create', 'show']);
         Route::get('products/import', [ProductImportController::class, 'index'])->name('products.import');
         Route::post('products/import', [ProductImportController::class, 'store'])->name('products.import.store');
+        Route::post('products/import/commit', [ProductImportController::class, 'commit'])->name('products.import.commit');
         Route::get('products/import/template', [ProductImportController::class, 'template'])->name('products.import.template');
+        Route::get('products/{product}/history', [ProductController::class, 'history'])->name('products.history');
         Route::resource('products', ProductController::class);
+           Route::get('price-list', [PriceListController::class, 'index'])->name('price-list.index');
+   Route::put('price-list', [PriceListController::class, 'update'])->name('price-list.update');
+   Route::get('price-list/export', [PriceListController::class, 'export'])->name('price-list.export');
+   Route::get('price-list/print', [PriceListController::class, 'print'])->name('price-list.print');
+   Route::post('products/quick', [ProductController::class, 'quickStore'])->name('products.quick');
     });
     Route::middleware($can('suppliers'))->group(function () {
         Route::resource('suppliers', SupplierController::class);
@@ -70,9 +80,30 @@ Route::middleware(['auth', EnsureUserActive::class])->group(function () {
     });
 
     Route::middleware($can('purchases'))->group(function () {
+        // Quick buy must come before the purchase resource, or "quick" is read as a purchase ID.
+        Route::get('purchases/quick', [QuickPurchaseController::class, 'create'])->name('purchases.quick');
+        Route::post('purchases/quick', [QuickPurchaseController::class, 'store'])->name('purchases.quick.store');
+
         Route::get('purchases/{purchase}/print', [PurchaseController::class, 'print'])->name('purchases.print');
         Route::post('purchases/{purchase}/void', [PurchaseController::class, 'void'])->name('purchases.void');
+        Route::delete('purchases/{purchase}', [PurchaseController::class, 'destroy'])->name('purchases.destroy');
+        Route::post('purchases/import-csv', [PurchaseController::class, 'importCsv'])->name('purchases.import-csv');
+        Route::get('purchases/import-template', [PurchaseController::class, 'importTemplate'])->name('purchases.import-template');
         Route::resource('purchases', PurchaseController::class)->only(['index', 'create', 'store', 'show']);
+
+                Route::get('demand-lists', [DemandListController::class, 'index'])->name('demand-lists.index');
+        Route::post('demand-lists', [DemandListController::class, 'store'])->name('demand-lists.store');
+        Route::get('demand-lists/{list}', [DemandListController::class, 'show'])->name('demand-lists.show');
+        Route::post('demand-lists/{list}/items', [DemandListController::class, 'addItem'])->name('demand-lists.items.add');
+        Route::post('demand-lists/{list}/lines', [DemandListController::class, 'addLines'])->name('demand-lists.lines.add');
+        Route::get('demand-lists/{list}/import', [DemandImportController::class, 'show'])->name('demand-lists.import');
+        Route::post('demand-lists/{list}/import', [DemandImportController::class, 'store'])->name('demand-lists.import.store');
+        Route::post('demand-lists/{list}/import/commit', [DemandImportController::class, 'commit'])->name('demand-lists.import.commit');
+    Route::get('demand-lists/{list}/import/template', [DemandImportController::class, 'template'])->name('demand-lists.import.template');
+        Route::put('demand-lists/{list}/items', [DemandListController::class, 'updateItems'])->name('demand-lists.items.update');
+        Route::delete('demand-lists/{list}/items/{item}', [DemandListController::class, 'removeItem'])->name('demand-lists.items.remove');
+        Route::get('demand-lists/{list}/export', [DemandListController::class, 'export'])->name('demand-lists.export');
+        Route::get('demand-lists/{list}/sheet', [DemandListController::class, 'sheet'])->name('demand-lists.sheet');
     });
 
     Route::middleware($can('payments'))->group(function () {
@@ -101,4 +132,21 @@ Route::middleware(['auth', EnsureUserActive::class])->group(function () {
         Route::get('settings', [SettingsController::class, 'edit'])->name('settings.edit');
         Route::put('settings', [SettingsController::class, 'update'])->name('settings.update');
     });
+
+
+
+
+    
 });
+
+
+
+
+
+
+
+
+
+
+
+

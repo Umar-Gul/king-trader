@@ -5,21 +5,26 @@ namespace App\Services;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\StockMovement;
+use App\Services\PriceHistoryService;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Imports products from a CSV file. All-or-nothing: if any row has a problem, nothing is saved
- * and every problem is reported, so the file can be fixed and uploaded again.
+ * Imports new products from a CSV file. Existing products are reported and skipped;
+ * validation errors on new rows keep the import atomic and prevent partial writes.
  */
 class ProductImportService
 {
     public const COLUMNS = ['name', 'sku', 'category', 'unit', 'purchase_price', 'wholesale_price', 'reorder_level', 'has_expiry', 'manufacturer', 'opening_qty', 'batch_no', 'expiry_date', 'notes'];
 
+    /** Columns shown in the template and on the import page. Other columns are still read if present. */
+    public const TEMPLATE_COLUMNS = ['name', 'purchase_price', 'opening_qty'];
+
     private const ALIASES = [
         'item' => 'name', 'product' => 'name', 'product_name' => 'name', 'item_name' => 'name',
         'unit_price' => 'purchase_price', 'cost' => 'purchase_price', 'cost_price' => 'purchase_price', 'purchase' => 'purchase_price',
         'sale_price' => 'wholesale_price', 'selling_price' => 'wholesale_price',
-        'expiry' => 'expiry_date', 'batch' => 'batch_no', 'qty' => 'opening_qty', 'opening_stock' => 'opening_qty',
+        'expiry' => 'expiry_date', 'batch' => 'batch_no',
+        'qty' => 'opening_qty', 'quantity' => 'opening_qty', 'price' => 'purchase_price',
         'alert_level' => 'reorder_level', 'remarks' => 'notes', 'description' => 'notes',
     ];
 
@@ -29,48 +34,169 @@ class ProductImportService
     {
     }
 
-    /** @return array{created:int, stocked:int, errors:array, warnings:array} */
-    public function import(string $path): array
+    /** Inspect the import without writing products or stock. */
+    public function preview(string $path): array
     {
         $parsed = self::parse($path);
         if ($parsed['fatal']) {
-            return ['created' => 0, 'stocked' => 0, 'errors' => [['row' => 1, 'name' => '', 'messages' => [$parsed['fatal']]]], 'warnings' => $parsed['warnings']];
+            return ['clean' => [], 'errors' => [['row' => 1, 'name' => '', 'messages' => [$parsed['fatal']]]], 'warnings' => $parsed['warnings'], 'duplicates' => []];
+        }
+
+        $existingProducts = Product::get(['id', 'name', 'sku', 'purchase_price', 'wholesale_price']);
+        $productsByName = $existingProducts->keyBy(fn ($product) => ProductMatcher::key($product->name));
+        $productsBySku = $existingProducts->filter(fn ($product) => filled($product->sku))
+            ->keyBy(fn ($product) => mb_strtolower(trim($product->sku)));
+        $newRows = [];
+        $duplicates = [];
+        $conflicts = [];
+        $seenNames = [];
+        $seenSkus = [];
+
+        foreach ($parsed['rows'] as $row) {
+            $nameKey = ProductMatcher::key($row['name']);
+            $skuKey = $row['sku'] !== '' ? mb_strtolower(trim($row['sku'])) : null;
+
+            // Missing names still need normal row validation rather than being
+            // mistaken for duplicate empty values.
+            if ($nameKey === '') {
+                $newRows[] = $row;
+
+                continue;
+            }
+
+            $byName = $productsByName->get($nameKey);
+            $bySku = $skuKey ? $productsBySku->get($skuKey) : null;
+            if ($byName && $bySku && $byName->id !== $bySku->id) {
+                $conflicts[] = [
+                    'row' => $row['_line'], 'name' => $row['name'],
+                    'messages' => ['The product name and SKU match different existing products. Correct one before importing.'],
+                ];
+
+                continue;
+            }
+
+            $existing = $bySku ?? $byName;
+            if ($existing) {
+                $duplicates[] = $this->duplicateReport($row, [
+                    'id' => $existing->id, 'name' => $existing->name,
+                    'purchase_price' => $existing->purchase_price, 'wholesale_price' => $existing->wholesale_price,
+                ], $bySku ? 'SKU' : 'Name');
+
+                continue;
+            }
+
+            $prior = $seenNames[$nameKey] ?? ($skuKey ? ($seenSkus[$skuKey] ?? null) : null);
+            if ($prior) {
+                $duplicates[] = $this->duplicateReport($row, [
+                    'id' => null, 'name' => $prior['name'],
+                    'purchase_price' => $prior['purchase_price'], 'wholesale_price' => $prior['wholesale_price'],
+                ], 'Earlier CSV row ' . $prior['row']);
+
+                continue;
+            }
+
+            $seenNames[$nameKey] = [
+                'row' => $row['_line'], 'name' => $row['name'],
+                'purchase_price' => $row['purchase_price'], 'wholesale_price' => $row['wholesale_price'],
+            ];
+            if ($skuKey) {
+                $seenSkus[$skuKey] = $seenNames[$nameKey];
+            }
+            $newRows[] = $row;
         }
 
         $lookups = [
             'categories' => Category::pluck('id', 'name')->mapWithKeys(fn ($id, $n) => [mb_strtolower($n) => $id])->all(),
             'units' => collect(config('kingtrader.units'))->mapWithKeys(fn ($u) => [mb_strtolower($u) => $u])->all(),
-            'names' => Product::pluck('name')->mapWithKeys(fn ($n) => [mb_strtolower(trim($n)) => true])->all(),
-            'skus' => Product::whereNotNull('sku')->pluck('sku')->mapWithKeys(fn ($s) => [mb_strtolower($s) => true])->all(),
+            'names' => [],
+            'skus' => [],
             'today' => today()->toDateString(),
         ];
 
-        $checked = self::validate($parsed['rows'], $lookups);
+        $checked = self::validate($newRows, $lookups);
         $warnings = array_merge($parsed['warnings'], $checked['warnings']);
+        $errors = array_merge($conflicts, $checked['errors']);
 
-        if ($checked['errors']) {
-            return ['created' => 0, 'stocked' => 0, 'errors' => $checked['errors'], 'warnings' => $warnings];
+        return ['clean' => $checked['clean'], 'errors' => $errors, 'warnings' => $warnings, 'duplicates' => $duplicates];
+    }
+
+    /**
+     * Same product as one already in the catalogue (or earlier in this file): never created again.
+     * When its prices differ, the import updates them and records the change in price history.
+     *
+     * @return array{created:int, stocked:int, prices_updated:int, errors:array, warnings:array, duplicates:array}
+     */
+    public function import(string $path): array
+    {
+        $preview = $this->preview($path);
+        $warnings = $preview['warnings'];
+        $duplicates = $preview['duplicates'];
+        if ($preview['errors']) {
+            return ['created' => 0, 'stocked' => 0, 'prices_updated' => 0, 'errors' => $preview['errors'], 'warnings' => $warnings, 'duplicates' => $duplicates, 'purchase_lines' => []];
         }
 
-        $stocked = 0;
-        DB::transaction(function () use ($checked, &$stocked) {
-            foreach ($checked['clean'] as $c) {
+        $purchaseLines = [];
+        $pricesUpdated = 0;
+        DB::transaction(function () use ($preview, &$purchaseLines, &$pricesUpdated) {
+            foreach ($preview['clean'] as $c) {
                 $product = Product::create([
-                    'category_id' => $c['category_id'], 'name' => $c['name'], 'sku' => $c['sku'], 'manufacturer' => $c['manufacturer'],
+                    'category_id' => $c['category_id'] ?? Category::firstOrCreate(['name' => $c['category_name']], ['is_active' => true])->id, 'name' => $c['name'], 'sku' => $c['sku'], 'manufacturer' => $c['manufacturer'],
                     'unit' => $c['unit'], 'purchase_price' => $c['purchase_price'], 'wholesale_price' => $c['wholesale_price'],
                     'reorder_level' => $c['reorder_level'], 'has_expiry' => $c['has_expiry'], 'is_active' => true, 'description' => $c['notes'],
                 ]);
                 if (blank($product->sku)) {
-                    $product->update(['sku' => 'KT-' . str_pad((string) $product->id, 6, '0', STR_PAD_LEFT)]);
+                    $n = $product->id;
+                    do {
+                        $sku = 'KT-' . str_pad((string) $n, 6, '0', STR_PAD_LEFT);
+                        $n++;
+                    } while (Product::where('sku', $sku)->where('id', '!=', $product->id)->exists());
+                    $product->update(['sku' => $sku]);
                 }
+                // Products only: stock is received later through Purchase All, so it is counted once.
                 if ($c['opening_qty'] > 0) {
-                    $this->stock->receive($product, $c['batch_no'], $c['expiry_date'], $c['opening_qty'], $c['purchase_price'], StockMovement::OPENING, null, null, 'Imported opening stock');
-                    $stocked++;
+                    $purchaseLines[] = [
+                        'product_id' => $product->id, 'name' => $product->name, 'quantity' => (int) $c['opening_qty'],
+                        'unit_cost' => (float) $c['purchase_price'], 'batch_no' => (string) $c['batch_no'], 'expiry_date' => $c['expiry_date'],
+                    ];
+                }
+            }
+
+            foreach ($preview['duplicates'] as $d) {
+                if (empty($d['product_id']) || ! $d['price_changed']) {
+                    continue;
+                }
+                $product = Product::find($d['product_id']);
+                if ($product && PriceHistoryService::applyPrices($product, $d['new_cost'], $d['new_wholesale'], 'csv import')) {
+                    $pricesUpdated++;
                 }
             }
         });
 
-        return ['created' => count($checked['clean']), 'stocked' => $stocked, 'errors' => [], 'warnings' => $warnings];
+        return ['created' => count($preview['clean']), 'stocked' => count($purchaseLines), 'prices_updated' => $pricesUpdated, 'errors' => [], 'warnings' => $warnings, 'duplicates' => $duplicates, 'purchase_lines' => $purchaseLines];
+    }
+
+    /** @param array{id:?int, name:string, purchase_price:mixed, wholesale_price:mixed} $existing */
+    private function duplicateReport(array $row, array $existing, string $matchedBy): array
+    {
+        $newCost = self::number($row['purchase_price']);
+        $newWholesale = $row['wholesale_price'] === '' ? null : self::number($row['wholesale_price']);
+        $costChanged = $newCost !== null && round($newCost, 2) !== round((float) $existing['purchase_price'], 2);
+        $wholesaleChanged = $newWholesale !== null && round($newWholesale, 2) !== round((float) $existing['wholesale_price'], 2);
+
+        return [
+            'row' => $row['_line'],
+            'product_id' => $existing['id'],
+            'name' => $existing['name'],
+            'incoming_name' => $row['name'],
+            'matched_by' => $matchedBy,
+            'existing_purchase_price' => $existing['purchase_price'],
+            'incoming_purchase_price' => $row['purchase_price'],
+            'existing_wholesale_price' => $existing['wholesale_price'],
+            'incoming_wholesale_price' => $row['wholesale_price'],
+            'new_cost' => $newCost,
+            'new_wholesale' => $newWholesale,
+            'price_changed' => $existing['id'] !== null && ($costChanged || $wholesaleChanged),
+        ];
     }
 
     /** Reads the CSV into rows keyed by canonical column names. No database access. */
@@ -94,10 +220,12 @@ class ProductImportService
 
         $map = [];
         $ignored = [];
+        $headerKeys = [];
         foreach ($header as $i => $label) {
             $key = trim(mb_strtolower(preg_replace('/^\xEF\xBB\xBF/', '', (string) $label)));
             $key = preg_replace('/[\s\-\.]+/', '_', $key);
             $key = trim($key, '_');
+            $headerKeys[] = $key;
             $key = self::ALIASES[$key] ?? $key;
             if (in_array($key, self::COLUMNS, true) && ! in_array($key, $map, true)) {
                 $map[$i] = $key;
@@ -106,9 +234,17 @@ class ProductImportService
             }
         }
 
-        $missing = array_diff(['name', 'category', 'purchase_price'], $map);
+        $missing = array_diff(['name', 'purchase_price'], $map);
         if ($missing) {
             fclose($h);
+            if (in_array('product_name', $headerKeys, true)
+                && in_array('quantity', $headerKeys, true)
+                && in_array('unit_cost', $headerKeys, true)) {
+                $out['fatal'] = 'This is a purchase-list CSV, not a product-import CSV. Upload it from Purchases > New purchase > Upload purchase list.';
+
+                return $out;
+            }
+
             $out['fatal'] = 'These required columns are missing: ' . implode(', ', $missing) . '. Download the template to see the expected columns.';
 
             return $out;
@@ -162,6 +298,7 @@ class ProductImportService
         $seenNames = $lookups['names'];
         $seenSkus = $lookups['skus'];
         $defaulted = 0;
+        $newCategories = [];
 
         foreach ($rows as $r) {
             $m = [];
@@ -175,11 +312,11 @@ class ProductImportService
                 $m[] = 'A product with this name already exists (or appears twice in the file).';
             }
 
-            $categoryId = $lookups['categories'][mb_strtolower($r['category'])] ?? null;
-            if ($r['category'] === '') {
-                $m[] = 'Category is required.';
-            } elseif (! $categoryId) {
-                $m[] = "Unknown category '{$r['category']}'. Add it under Categories first, or correct the spelling.";
+            // Category is optional: blank means General. A category that does not exist yet is created on import.
+            $category = $r['category'] !== '' ? $r['category'] : 'General';
+            $categoryId = $lookups['categories'][mb_strtolower($category)] ?? null;
+            if (! $categoryId) {
+                $newCategories[mb_strtolower($category)] = $category;
             }
 
             $unit = 'Piece';
@@ -216,7 +353,7 @@ class ProductImportService
                 }
             }
 
-            $hasExpiry = true;
+            $hasExpiry = false;
             if ($r['has_expiry'] !== '') {
                 $v = mb_strtolower($r['has_expiry']);
                 if (in_array($v, ['yes', 'y', 'true', '1'], true)) {
@@ -248,9 +385,6 @@ class ProductImportService
                 }
             }
             if ($qty > 0) {
-                if ($r['batch_no'] === '') {
-                    $m[] = 'Batch number is required when there is an opening quantity.';
-                }
                 if ($r['expiry_date'] !== '') {
                     $expiry = self::date($r['expiry_date']);
                     if (! $expiry) {
@@ -277,15 +411,17 @@ class ProductImportService
                 $seenSkus[mb_strtolower($sku)] = true;
             }
             $clean[] = [
-                'category_id' => $categoryId, 'name' => $name, 'sku' => $sku, 'manufacturer' => $r['manufacturer'] ?: null,
+                'category_id' => $categoryId, 'category_name' => $category, 'name' => $name, 'sku' => $sku, 'manufacturer' => $r['manufacturer'] ?: null,
                 'unit' => $unit, 'purchase_price' => $purchase, 'wholesale_price' => $wholesale, 'reorder_level' => $reorder,
                 'has_expiry' => $hasExpiry, 'notes' => $r['notes'] ?: null,
                 'opening_qty' => $qty, 'batch_no' => $r['batch_no'], 'expiry_date' => $expiry,
             ];
         }
 
-        if ($defaulted && ! $errors) {
-            $warnings[] = "{$defaulted} product(s) had no wholesale price, so it was set equal to the purchase price. Update those prices before selling.";
+        unset($newCategories['general']);
+
+        if ($newCategories) {
+            $warnings[] = 'These categories are new and will be created: ' . implode(', ', array_values($newCategories)) . '.';
         }
 
         return ['clean' => $clean, 'errors' => $errors, 'warnings' => $warnings];

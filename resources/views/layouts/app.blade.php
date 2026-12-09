@@ -18,6 +18,8 @@
         'Trading' => [
             ['Sales invoices', 'sales.index', 'cart', 'sales.*', 'sales'],
             ['Purchases', 'purchases.index', 'truck', 'purchases.*', 'purchases'],
+            ['Quick buy', 'purchases.quick', 'plus', 'purchases.quick*', 'purchases'],
+            ['Demand lists', 'demand-lists.index', 'plus', 'demand-lists*', 'purchases'],
             ['Sales returns', 'sale-returns.index', 'swap', 'sale-returns.*', 'returns'],
             ['Purchase returns', 'purchase-returns.index', 'swap', 'purchase-returns.*', 'returns'],
         ],
@@ -29,6 +31,7 @@
         ],
         'Inventory' => [
             ['Products', 'products.index', 'cube', 'products.*', 'products'],
+            ['Price list', 'price-list.index', 'cash', 'price-list.*', 'products'],
             ['Categories', 'categories.index', 'tag', 'categories.*', 'products'],
             ['Stock & batches', 'inventory.index', 'archive', 'inventory.*', 'inventory'],
         ],
@@ -47,11 +50,7 @@
 
 <aside id="sidebar" class="fixed inset-y-0 left-0 z-40 flex w-64 -translate-x-full flex-col bg-navy-900 transition-transform duration-200 lg:translate-x-0 print:hidden">
     <div class="flex items-center gap-3 border-b border-navy-700 px-5 py-4">
-        <span class="flex h-10 w-10 items-center justify-center rounded-md bg-gold-500 text-lg font-bold text-navy-950">KT</span>
-        <span class="leading-tight">
-            <span class="block text-sm font-semibold text-white">King Trader</span>
-            <span class="block text-xs text-gold-300">Surgical Supplier</span>
-        </span>
+        <img src="{{ asset('images/king-trader-logo-transparent.png') }}" alt="King Trader Surgical Supplier" class="h-12 w-auto max-w-full">
         <button type="button" data-sidebar-toggle class="ml-auto text-navy-200 hover:text-white lg:hidden" aria-label="Close menu">
             <x-icon name="close" />
         </button>

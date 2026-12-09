@@ -15,7 +15,7 @@
     .sheet { position: relative; width: 210mm; min-height: 277mm; margin: 0 auto 24px; padding: 12mm; background: #fff; box-shadow: 0 2px 12px rgba(10,28,56,.15); }
     .head { display: flex; justify-content: space-between; gap: 16px; padding-bottom: 12px; border-bottom: 3px solid #c9a227; }
     .brand { display: flex; gap: 12px; align-items: center; }
-    .logo { width: 46px; height: 46px; border-radius: 6px; background: #0a1c38; color: #ebcc55; font: 700 20px Arial, sans-serif; display: flex; align-items: center; justify-content: center; }
+    .logo-img { display: block; width: auto; height: 64px; border-radius: 4px; }
     .brand h1 { margin: 0; font-size: 19px; color: #0a1c38; }
     .brand p, .doc p { margin: 1px 0; color: #475569; }
     .doc { text-align: right; }
@@ -50,7 +50,7 @@
     @yield('stamp')
     <div class="head">
         <div class="brand">
-            <div class="logo">KT</div>
+            <img class="logo-img" src="{{ asset('images/king-trader-logo.png') }}" alt="{{ $biz['name'] }} logo">
             <div>
                 <h1>{{ $biz['name'] }}</h1>
                 @if ($biz['address'])<p>{{ $biz['address'] }}</p>@endif

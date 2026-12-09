@@ -28,13 +28,21 @@ class PurchaseService
                 throw new BusinessException('This supplier is inactive.');
             }
 
-            $lines = collect($data['lines'])->map(fn ($l) => [
-                'product_id' => (int) $l['product_id'],
-                'batch_no' => trim((string) $l['batch_no']),
-                'expiry_date' => ! empty($l['expiry_date']) ? $l['expiry_date'] : null,
-                'quantity' => (int) $l['quantity'],
-                'unit_cost' => round((float) $l['unit_cost'], 2),
-            ])->values();
+            $lines = collect($data['lines'])->map(function ($l) {
+                $list = round((float) ($l['list_cost'] ?? $l['unit_cost']), 2);
+                $pct = min(max((float) ($l['discount_pct'] ?? 0), 0), 100);
+
+                return [
+                    'product_id' => (int) $l['product_id'],
+                    'batch_no' => trim((string) $l['batch_no']),
+                    'expiry_date' => ! empty($l['expiry_date']) ? $l['expiry_date'] : null,
+                    'quantity' => (int) $l['quantity'],
+                    'list_cost' => $list,
+                    'discount_pct' => round($pct, 2),
+                    // Net cost after the line discount. Stock value, batch cost and totals use this value.
+                    'unit_cost' => round($list * (1 - $pct / 100), 2),
+                ];
+            })->values();
 
             $subtotal = round($lines->sum(fn ($l) => $l['quantity'] * $l['unit_cost']), 2);
             $discount = round((float) ($data['discount'] ?? 0), 2);
@@ -72,20 +80,23 @@ class PurchaseService
             ]);
             $purchase->update(['invoice_no' => 'PUR-' . str_pad((string) $purchase->id, 6, '0', STR_PAD_LEFT)]);
 
-            foreach ($lines as $line) {
+            foreach ($lines as $index => $line) {
                 $product = Product::findOrFail($line['product_id']);
                 if (! $product->is_active) {
                     throw new BusinessException("{$product->name} is inactive and cannot be purchased.");
-                }
-                if ($product->has_expiry && ! $line['expiry_date']) {
-                    throw new BusinessException("{$product->name}: an expiry date is required.");
                 }
                 if ($line['expiry_date'] && Carbon::parse($line['expiry_date'])->lt(today())) {
                     throw new BusinessException("{$product->name}: expired stock cannot be received.");
                 }
 
+                // Batch numbers are optional on supplier invoices. Keep each
+                // unlabelled receipt in its own batch for stock and return tracking.
+                $batchNo = $line['batch_no'] !== ''
+                    ? $line['batch_no']
+                    : 'AUTO-PUR-' . $purchase->id . '-' . ($index + 1);
+
                 $batch = $this->stock->receive(
-                    $product, $line['batch_no'], $line['expiry_date'], $line['quantity'], $line['unit_cost'],
+                    $product, $batchNo, $line['expiry_date'], $line['quantity'], $line['unit_cost'],
                     StockMovement::PURCHASE, $purchase, $supplier->id, 'Purchase ' . $purchase->invoice_no
                 );
 
@@ -93,10 +104,12 @@ class PurchaseService
                     'purchase_id' => $purchase->id,
                     'product_id' => $product->id,
                     'batch_id' => $batch->id,
-                    'batch_no' => $line['batch_no'],
+                    'batch_no' => $batchNo,
                     'expiry_date' => $line['expiry_date'],
                     'quantity' => $line['quantity'],
                     'unit_cost' => $line['unit_cost'],
+                    'list_cost' => $line['list_cost'],
+                    'discount_pct' => $line['discount_pct'],
                     'total' => round($line['quantity'] * $line['unit_cost'], 2),
                 ]);
 

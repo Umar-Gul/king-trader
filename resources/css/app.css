@@ -8,28 +8,28 @@
 @theme {
     --font-sans: 'Segoe UI', 'Helvetica Neue', Arial, ui-sans-serif, system-ui, sans-serif;
 
-    --color-navy-50: #eef3fb;
-    --color-navy-100: #d9e4f4;
-    --color-navy-200: #b3c6e6;
-    --color-navy-300: #86a2d2;
-    --color-navy-400: #5679b8;
-    --color-navy-500: #355b9c;
-    --color-navy-600: #254881;
-    --color-navy-700: #1a376a;
-    --color-navy-800: #112a52;
-    --color-navy-900: #0a1c38;
-    --color-navy-950: #061226;
+    --color-navy-50: #f8f8fa;
+    --color-navy-100: #f1f2f4;
+    --color-navy-200: #e0e2e8;
+    --color-navy-300: #caced7;
+    --color-navy-400: #b2b7c5;
+    --color-navy-500: #939aae;
+    --color-navy-600: #6f7993;
+    --color-navy-700: #4b5778;
+    --color-navy-800: #2c3a61;
+    --color-navy-900: #0f1f4b;
+    --color-navy-950: #0a1431;
 
-    --color-gold-50: #fdf9ea;
-    --color-gold-100: #f9efc6;
-    --color-gold-200: #f3e08e;
-    --color-gold-300: #ebcc55;
-    --color-gold-400: #dfb734;
-    --color-gold-500: #c9a227;
-    --color-gold-600: #a67f1a;
-    --color-gold-700: #7e5c17;
-    --color-gold-800: #66491a;
-    --color-gold-900: #573d1b;
+    --color-gold-50: #faf5ed;
+    --color-gold-100: #f3e7d6;
+    --color-gold-200: #e5cda8;
+    --color-gold-300: #d5ae73;
+    --color-gold-400: #c28933;
+    --color-gold-500: #b36b00;
+    --color-gold-600: #985b00;
+    --color-gold-700: #744600;
+    --color-gold-800: #5a3600;
+    --color-gold-900: #442900;
 }
 
 @layer base {

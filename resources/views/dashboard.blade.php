@@ -2,127 +2,226 @@
 @section('title', 'Dashboard')
 
 @section('content')
-<x-page-header title="Dashboard" :subtitle="now()->format('l, d F Y')">
-    @if (auth()->user()->hasPermission('sales'))
-        <a href="{{ route('sales.create') }}" class="btn btn-gold"><x-icon name="cart" class="h-4 w-4" /> New sale</a>
-    @endif
-    @if (auth()->user()->hasPermission('purchases'))
-        <a href="{{ route('purchases.create') }}" class="btn btn-primary"><x-icon name="truck" class="h-4 w-4" /> New purchase</a>
-    @endif
-    @if (auth()->user()->hasPermission('payments'))
-        <a href="{{ route('payments.create', 'receipt') }}" class="btn btn-outline"><x-icon name="cash" class="h-4 w-4" /> Receive payment</a>
-    @endif
-</x-page-header>
+@php
+    $hour = now()->hour;
+    $greeting = $hour < 12 ? 'Good morning' : ($hour < 17 ? 'Good afternoon' : 'Good evening');
+    $me = auth()->user();
+    $attentionCount = (int) $lowStockCount + (int) $expiredCount + (int) $nearExpiryCount;
+@endphp
 
-<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-    <x-stat-card title="Today's sales" :money="$todaySales" icon="cart" tone="gold" />
-    <x-stat-card title="Today's purchases" :money="$todayPurchases" icon="truck" tone="navy" />
-    <x-stat-card title="Customers owe us" :money="$customerDues" icon="users" tone="amber" :href="route('customers.index', ['status' => 'due'])" />
-    <x-stat-card title="We owe suppliers" :money="$supplierDues" icon="cash" tone="red" :href="route('suppliers.index', ['status' => 'due'])" />
-</div>
+<style>
+    @keyframes kt-rise {
+        from { opacity: 0; transform: translateY(14px); }
+        to { opacity: 1; transform: none; }
+    }
+    .kt-rise { animation: kt-rise .6s cubic-bezier(.2, .7, .2, 1) both; animation-delay: var(--d, 0ms); }
+    @media (prefers-reduced-motion: reduce) { .kt-rise { animation: none; } }
+    @keyframes kt-draw { to { stroke-dashoffset: 0; } }
+    @keyframes kt-grow { to { transform: scaleX(1); } }
+    @keyframes kt-fade { to { opacity: 1; } }
+    .kt-draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: kt-draw 1.4s cubic-bezier(.4, 0, .2, 1) forwards; }
+    .kt-grow { transform-origin: left center; transform: scaleX(0); animation: kt-grow .9s cubic-bezier(.2, .7, .2, 1) forwards; }
+    .kt-fade { opacity: 0; animation: kt-fade .8s .4s ease-out forwards; }
+    @media (prefers-reduced-motion: reduce) {
+        .kt-draw { stroke-dasharray: none; stroke-dashoffset: 0; animation: none; }
+        .kt-grow { transform: none; animation: none; }
+        .kt-fade { opacity: 1; animation: none; }
+    }
+</style>
 
-<div class="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-    <x-stat-card title="Low stock products" :value="$lowStockCount" icon="alert" tone="amber" :href="route('products.index', ['status' => 'low'])" :sub="$outOfStockCount . ' out of stock'" />
-    <x-stat-card title="Expired batches in stock" :value="$expiredCount" icon="clock" tone="red" :href="route('inventory.index', ['status' => 'expired'])" />
-    <x-stat-card title="Expiring soon" :value="$nearExpiryCount" icon="clock" tone="amber" :href="route('inventory.index', ['status' => 'near'])" :sub="'Within ' . $nearDays . ' days'" />
-    <x-stat-card title="Stock value at cost" :money="$inventoryValue" icon="archive" tone="green" :href="route('inventory.index')" />
-</div>
-
-<div class="mt-6 grid gap-6 xl:grid-cols-2">
-    <div class="card overflow-hidden">
-        <div class="card-header">
-            <h2 class="card-title">Low stock</h2>
-            <a href="{{ route('products.index', ['status' => 'low']) }}" class="text-sm font-medium text-navy-700 hover:text-gold-600">View all</a>
+{{-- Header --}}
+<section class="kt-rise card overflow-hidden" style="--d:0ms" aria-labelledby="hero-title">
+    <div class="h-1 bg-gold-500" aria-hidden="true"></div>
+    <div class="flex flex-col gap-5 p-6 lg:flex-row lg:items-center lg:justify-between">
+        <div class="min-w-0">
+            <p class="text-xs font-semibold uppercase tracking-wider text-gold-700">{{ now()->format('l, d F Y') }}</p>
+            <h1 id="hero-title" class="mt-1 text-2xl font-semibold text-navy-900">{{ $greeting }}, {{ $me->name }}</h1>
+            @if ($attentionCount)
+                <p class="mt-2 inline-flex items-center gap-2 text-sm text-slate-600">
+                    <span class="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true"></span>
+                    {{ $attentionCount }} {{ \Illuminate\Support\Str::plural('item', $attentionCount) }} need attention
+                </p>
+            @else
+                <p class="mt-2 inline-flex items-center gap-2 text-sm text-slate-600">
+                    <span class="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true"></span>
+                    Stock and expiry are on track
+                </p>
+            @endif
         </div>
-        <div class="overflow-x-auto">
-            <table class="tbl">
-                <thead><tr><th>Product</th><th class="num">In stock</th><th class="num">Reorder at</th></tr></thead>
-                <tbody>
-                @forelse ($lowStockProducts as $p)
-                    <tr>
-                        <td><a href="{{ route('products.show', $p) }}" class="font-medium text-navy-800 hover:text-gold-600">{{ $p->name }}</a><div class="text-xs text-slate-500">{{ $p->sku }}</div></td>
-                        <td class="num"><span class="badge {{ $p->stock_status === 'out' ? 'badge-red' : 'badge-amber' }}">{{ number_format($p->stock) }} {{ $p->unit }}</span></td>
-                        <td class="num">{{ number_format($p->reorder_level) }}</td>
-                    </tr>
-                @empty
-                    <tr><td colspan="3" class="py-8 text-center text-slate-500">All products are above their reorder level.</td></tr>
-                @endforelse
-                </tbody>
-            </table>
-        </div>
-    </div>
 
-    <div class="card overflow-hidden">
-        <div class="card-header">
-            <h2 class="card-title">Expired and expiring batches</h2>
-            <a href="{{ route('inventory.index', ['status' => 'near']) }}" class="text-sm font-medium text-navy-700 hover:text-gold-600">View all</a>
-        </div>
-        <div class="overflow-x-auto">
-            <table class="tbl">
-                <thead><tr><th>Product</th><th>Batch</th><th>Expiry</th><th class="num">Qty</th></tr></thead>
-                <tbody>
-                @forelse ($expiringBatches as $b)
-                    <tr>
-                        <td><a href="{{ route('products.show', $b->product_id) }}" class="font-medium text-navy-800 hover:text-gold-600">{{ $b->product->name }}</a></td>
-                        <td>{{ $b->batch_no }}</td>
-                        <td>@include('inventory._expiry', ['batch' => $b])</td>
-                        <td class="num">{{ number_format($b->quantity) }}</td>
-                    </tr>
-                @empty
-                    <tr><td colspan="4" class="py-8 text-center text-slate-500">No batches are expired or close to expiry.</td></tr>
-                @endforelse
-                </tbody>
-            </table>
+        <div class="flex flex-wrap items-center gap-2">
+            @if ($me->hasPermission('sales'))
+                <a href="{{ route('sales.create') }}" class="btn btn-gold"><x-icon name="cart" class="h-4 w-4" /> New sale</a>
+            @endif
+            @if ($me->hasPermission('purchases'))
+                <a href="{{ route('purchases.quick') }}" class="btn btn-outline"><x-icon name="plus" class="h-4 w-4" /> Quick buy</a>
+                <a href="{{ route('purchases.create') }}" class="btn btn-outline"><x-icon name="truck" class="h-4 w-4" /> New purchase</a>
+            @endif
+            @if ($me->hasPermission('payments'))
+                <a href="{{ route('payments.create', 'receipt') }}" class="btn btn-outline"><x-icon name="cash" class="h-4 w-4" /> Receive payment</a>
+            @endif
+            @if ($me->hasPermission('products'))
+                <a href="{{ route('price-list.index') }}" class="btn btn-outline"><x-icon name="cash" class="h-4 w-4" /> Price list</a>
+            @endif
         </div>
     </div>
-</div>
+</section>
 
-<div class="card mt-6 overflow-hidden">
-    <div class="card-header"><h2 class="card-title">Recent transactions</h2></div>
-    <div class="overflow-x-auto">
-        <table class="tbl">
-            <thead><tr><th>Date</th><th>Type</th><th>Reference</th><th>Party</th><th class="num">Amount</th></tr></thead>
-            <tbody>
+{{-- Money --}}
+<section aria-labelledby="money-heading" class="mt-8 space-y-3">
+    <h2 id="money-heading" class="kt-rise text-xs font-semibold uppercase tracking-wider text-slate-500" style="--d:90ms">Money</h2>
+    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div class="kt-rise" style="--d:120ms"><x-stat-card title="Today's sales" :money="$todaySales" icon="cart" tone="gold" /></div>
+        <div class="kt-rise" style="--d:180ms"><x-stat-card title="Today's purchases" :money="$todayPurchases" icon="truck" tone="navy" /></div>
+        <div class="kt-rise" style="--d:240ms"><x-stat-card title="Customers owe us" :money="$customerDues" icon="users" tone="amber" :href="route('customers.index', ['status' => 'due'])" /></div>
+        <div class="kt-rise" style="--d:300ms"><x-stat-card title="We owe suppliers" :money="$supplierDues" icon="cash" tone="red" :href="route('suppliers.index', ['status' => 'due'])" /></div>
+    </div>
+</section>
+
+{{-- Stock health --}}
+<section aria-labelledby="stock-heading" class="mt-8 space-y-3">
+    <h2 id="stock-heading" class="kt-rise text-xs font-semibold uppercase tracking-wider text-slate-500" style="--d:330ms">Stock health</h2>
+    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div class="kt-rise" style="--d:360ms"><x-stat-card title="Low stock" :value="$lowStockCount" icon="alert" tone="amber" :href="route('products.index', ['status' => 'low'])" :sub="$outOfStockCount . ' out of stock'" /></div>
+        <div class="kt-rise" style="--d:420ms"><x-stat-card title="Expired batches" :value="$expiredCount" icon="clock" tone="red" :href="route('inventory.index', ['status' => 'expired'])" /></div>
+        <div class="kt-rise" style="--d:480ms"><x-stat-card title="Expiring soon" :value="$nearExpiryCount" icon="clock" tone="amber" :href="route('inventory.index', ['status' => 'near'])" :sub="'Within ' . $nearDays . ' days'" /></div>
+        <div class="kt-rise" style="--d:540ms"><x-stat-card title="Stock value at cost" :money="$inventoryValue" icon="archive" tone="green" :href="route('inventory.index')" /></div>
+    </div>
+</section>
+
+@include('dashboard-charts')
+
+{{-- Needs attention --}}
+<section aria-labelledby="attention-heading" class="mt-8 space-y-3">
+    <h2 id="attention-heading" class="kt-rise text-xs font-semibold uppercase tracking-wider text-slate-500" style="--d:600ms">Needs attention</h2>
+    <div class="grid gap-6 xl:grid-cols-2">
+        <div class="kt-rise card overflow-hidden transition-shadow hover:shadow-md" style="--d:640ms">
+            <div class="card-header">
+                <h3 class="card-title">Low stock products</h3>
+                <a href="{{ route('products.index', ['status' => 'low']) }}" class="text-sm font-semibold text-navy-700 underline-offset-4 hover:text-gold-600 hover:underline">View all</a>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="tbl">
+                    <thead><tr><th>Product</th><th class="num">In stock</th><th class="num hidden sm:table-cell">Reorder at</th></tr></thead>
+                    <tbody>
+                    @forelse ($lowStockProducts as $p)
+                        <tr>
+                            <td>
+                                <a href="{{ route('products.show', $p) }}" class="font-medium text-navy-800 hover:text-gold-600">{{ $p->name }}</a>
+                                <div class="text-xs text-slate-500">{{ $p->sku }}</div>
+                            </td>
+                            <td class="num"><span class="badge {{ $p->stock_status === 'out' ? 'badge-red' : 'badge-amber' }}">{{ number_format($p->stock) }} {{ $p->unit }}</span></td>
+                            <td class="num hidden text-slate-600 sm:table-cell">{{ number_format($p->reorder_level) }}</td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="3" class="px-4 py-8">
+                            <div class="mx-auto max-w-xs rounded-xl border border-dashed border-emerald-300 bg-emerald-50/50 px-4 py-5 text-center text-sm text-emerald-800">All products are above their reorder level.</div>
+                        </td></tr>
+                    @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="kt-rise card overflow-hidden transition-shadow hover:shadow-md" style="--d:700ms">
+            <div class="card-header">
+                <h3 class="card-title">Expired and expiring batches</h3>
+                <a href="{{ route('inventory.index', ['status' => 'near']) }}" class="text-sm font-semibold text-navy-700 underline-offset-4 hover:text-gold-600 hover:underline">View all</a>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="tbl">
+                    <thead><tr><th>Product</th><th class="hidden sm:table-cell">Batch</th><th>Expiry</th><th class="num">Qty</th></tr></thead>
+                    <tbody>
+                    @forelse ($expiringBatches as $b)
+                        <tr>
+                            <td><a href="{{ route('products.show', $b->product_id) }}" class="font-medium text-navy-800 hover:text-gold-600">{{ $b->product->name }}</a></td>
+                            <td class="hidden text-slate-600 sm:table-cell">{{ $b->batch_no }}</td>
+                            <td>@include('inventory._expiry', ['batch' => $b])</td>
+                            <td class="num">{{ number_format($b->quantity) }}</td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="4" class="px-4 py-8">
+                            <div class="mx-auto max-w-xs rounded-xl border border-dashed border-emerald-300 bg-emerald-50/50 px-4 py-5 text-center text-sm text-emerald-800">No batches are expired or close to expiry.</div>
+                        </td></tr>
+                    @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</section>
+
+{{-- Activity --}}
+<section aria-labelledby="activity-heading" class="mt-8 space-y-3">
+    <h2 id="activity-heading" class="kt-rise text-xs font-semibold uppercase tracking-wider text-slate-500" style="--d:0ms">Activity</h2>
+
+    <div class="grid gap-6 xl:grid-cols-2">
+        {{-- Recent transactions --}}
+        <div class="kt-rise card flex flex-col p-5" style="--d:60ms">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <h3 class="card-title">Recent transactions</h3>
+                    <p class="text-xs text-slate-500">Latest sales, purchases and payments</p>
+                </div>
+                <a href="{{ route('sales.index') }}" class="text-sm font-semibold text-navy-700 underline-offset-4 hover:text-gold-600 hover:underline">View sales</a>
+            </div>
+
+            <ul class="mt-4 divide-y divide-slate-100">
             @forelse ($recentTransactions as $t)
-                <tr class="{{ $t['void'] ? 'opacity-50' : '' }}">
-                    <td class="whitespace-nowrap text-slate-500">{{ $t['when']->format('d M Y, H:i') }}</td>
-                    <td><span class="badge {{ $t['in'] ? 'badge-green' : 'badge-navy' }}">{{ $t['kind'] }}</span></td>
-                    <td><a href="{{ $t['url'] }}" class="font-medium text-navy-800 hover:text-gold-600">{{ $t['ref'] }}</a>@if ($t['void']) <span class="badge badge-gray ml-1">Cancelled</span>@endif</td>
-                    <td>{{ $t['party'] }}</td>
-                    <td class="num"><x-money :value="$t['amount']" /></td>
-                </tr>
+                @php
+                    $icon = match ($t['kind']) { 'Sale' => 'cart', 'Purchase' => 'truck', default => 'cash' };
+                @endphp
+                <li class="flex items-center gap-3 py-3 {{ $t['void'] ? 'opacity-50' : '' }}">
+                    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg {{ $t['in'] ? 'bg-emerald-50 text-emerald-700' : 'bg-navy-50 text-navy-800' }}" aria-hidden="true">
+                        <x-icon :name="$icon" class="h-4 w-4" />
+                    </span>
+                    <div class="min-w-0 flex-1">
+                        <a href="{{ $t['url'] }}" class="block truncate text-sm font-semibold text-navy-900 hover:text-gold-600">{{ $t['ref'] }}
+                            @if ($t['void'])<span class="badge badge-gray ml-1 align-middle">Cancelled</span>@endif
+                        </a>
+                        <p class="truncate text-xs text-slate-500">{{ $t['kind'] }} · {{ $t['party'] ?? '—' }} · {{ $t['when']->diffForHumans() }}</p>
+                    </div>
+                    <span class="shrink-0 text-sm font-semibold tabular-nums {{ $t['in'] ? 'text-emerald-700' : 'text-navy-900' }}"><x-money :value="$t['amount']" /></span>
+                </li>
             @empty
-                <tr><td colspan="5" class="py-8 text-center text-slate-500">No transactions yet. Create a purchase to receive stock, then a sales invoice.</td></tr>
+                <li class="py-10">
+                    <div class="mx-auto max-w-xs rounded-xl border border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-500">No transactions yet. Create a purchase to receive stock, then a sales invoice.</div>
+                </li>
             @endforelse
-            </tbody>
-        </table>
-    </div>
-</div>
+            </ul>
+        </div>
 
-<div class="card mt-6 overflow-hidden">
-    <div class="card-header">
-        <h2 class="card-title">Recent stock activity</h2>
-        @if (auth()->user()->hasPermission('inventory'))
-            <a href="{{ route('inventory.movements') }}" class="text-sm font-medium text-navy-700 hover:text-gold-600">All movements</a>
-        @endif
-    </div>
-    <div class="overflow-x-auto">
-        <table class="tbl">
-            <thead><tr><th>Date</th><th>Product</th><th>Type</th><th class="num">Quantity</th><th>By</th></tr></thead>
-            <tbody>
+        {{-- Recent stock activity --}}
+        <div class="kt-rise card flex flex-col p-5" style="--d:140ms">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <h3 class="card-title">Recent stock activity</h3>
+                    <p class="text-xs text-slate-500">Latest stock movements</p>
+                </div>
+                @if ($me->hasPermission('inventory'))
+                    <a href="{{ route('inventory.movements') }}" class="text-sm font-semibold text-navy-700 underline-offset-4 hover:text-gold-600 hover:underline">All movements</a>
+                @endif
+            </div>
+
+            <ul class="mt-4 divide-y divide-slate-100">
             @forelse ($recentMovements as $m)
-                <tr>
-                    <td class="whitespace-nowrap text-slate-500">{{ $m->created_at->format('d M Y, H:i') }}</td>
-                    <td class="font-medium">{{ $m->product->name }}</td>
-                    <td>{{ $m->label }}</td>
-                    <td class="num {{ $m->quantity < 0 ? 'text-red-600' : 'text-emerald-700' }}">{{ $m->quantity > 0 ? '+' : '' }}{{ number_format($m->quantity) }}</td>
-                    <td class="text-slate-500">{{ $m->user?->name ?? '—' }}</td>
-                </tr>
+                <li class="flex items-center gap-3 py-3">
+                    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg {{ $m->quantity < 0 ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700' }}" aria-hidden="true">
+                        <x-icon name="archive" class="h-4 w-4" />
+                    </span>
+                    <div class="min-w-0 flex-1">
+                        <p class="truncate text-sm font-semibold text-navy-900">{{ $m->product->name }}</p>
+                        <p class="truncate text-xs text-slate-500">{{ $m->label }} · {{ $m->user?->name ?? '—' }} · {{ $m->created_at->diffForHumans() }}</p>
+                    </div>
+                    <span class="shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums {{ $m->quantity < 0 ? 'bg-red-50 text-red-700 ring-1 ring-red-200' : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' }}">{{ $m->quantity > 0 ? '+' : '' }}{{ number_format($m->quantity) }}</span>
+                </li>
             @empty
-                <tr><td colspan="5" class="py-8 text-center text-slate-500">No stock activity yet. Add a product with opening stock to get started.</td></tr>
+                <li class="py-10">
+                    <div class="mx-auto max-w-xs rounded-xl border border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-500">No stock activity yet. Add a product with opening stock to get started.</div>
+                </li>
             @endforelse
-            </tbody>
-        </table>
+            </ul>
+        </div>
     </div>
-</div>
+</section>
 @endsection

@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Models\Purchase;
 use App\Models\Supplier;
 use App\Services\PurchaseService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class PurchaseController extends Controller
@@ -31,7 +32,8 @@ class PurchaseController extends Controller
 
     public function create(Request $request)
     {
-        $oldLines = collect(old('lines', []))->map(function ($l) {
+        $source = old('lines') ?? ($request->boolean('from_import') ? $this->importedLines($request) : []);
+        $oldLines = collect($source)->map(function ($l) {
             $p = Product::find($l['product_id'] ?? 0);
 
             return $p ? [
@@ -61,14 +63,13 @@ class PurchaseController extends Controller
             'notes' => ['nullable', 'string', 'max:255'],
             'lines' => ['required', 'array', 'min:1'],
             'lines.*.product_id' => ['required', 'exists:products,id'],
-            'lines.*.batch_no' => ['required', 'string', 'max:50'],
+            'lines.*.batch_no' => ['nullable', 'string', 'max:50'],
             'lines.*.expiry_date' => ['nullable', 'date', 'after_or_equal:today'],
             'lines.*.quantity' => ['required', 'integer', 'min:1', 'max:10000000'],
             'lines.*.unit_cost' => ['required', 'numeric', 'min:0', 'max:99999999'],
         ], [
             'lines.required' => 'Add at least one product to the purchase.',
             'lines.*.expiry_date.after_or_equal' => 'Expired stock cannot be received. Check the expiry dates.',
-            'lines.*.batch_no.required' => 'Every line needs a batch number.',
         ]);
 
         try {
@@ -77,7 +78,184 @@ class PurchaseController extends Controller
             return back()->withInput()->withErrors(['invoice' => $e->getMessage()]);
         }
 
+        $request->session()->forget('import_purchase_lines');
+
         return redirect()->route('purchases.show', $purchase)->with('success', 'Purchase ' . $purchase->invoice_no . ' posted and stock received.');
+    }
+
+    /** Lines from the last product CSV import, used by Purchase All. */
+    private function importedLines(Request $request): array
+    {
+        return collect($request->session()->get('import_purchase_lines', []))->map(fn ($l) => [
+            'product_id' => $l['product_id'], 'quantity' => $l['quantity'], 'unit_cost' => $l['unit_cost'],
+            'batch_no' => trim((string) $l['batch_no']) !== '' ? $l['batch_no'] : 'B' . strtoupper(\Illuminate\Support\Str::random(6)), 'expiry_date' => $l['expiry_date'] ?? '',
+        ])->values()->all();
+    }
+
+    /** Validate a purchase CSV and map every line to an existing product. */
+    public function importCsv(Request $request): JsonResponse
+    {
+        $request->validate([
+            'file' => ['required', 'file', 'mimes:csv,txt', 'max:2048'],
+        ]);
+
+        $handle = fopen($request->file('file')->getRealPath(), 'r');
+        if (! $handle) {
+            return response()->json(['message' => 'The CSV file could not be read.'], 422);
+        }
+
+        $header = fgetcsv($handle);
+        if (! $header) {
+            fclose($handle);
+
+            return response()->json(['message' => 'The CSV file is empty.'], 422);
+        }
+
+        $aliases = [
+            'name' => 'product_name', 'product' => 'product_name', 'item' => 'product_name',
+            'qty' => 'quantity', 'price' => 'unit_cost', 'cost' => 'unit_cost',
+            'purchase_price' => 'unit_cost', 'purchase_cost' => 'unit_cost', 'unit_price' => 'unit_cost',
+            'batch' => 'batch_no', 'expiry' => 'expiry_date',
+        ];
+        $columns = [];
+        $headerKeys = [];
+        foreach ($header as $index => $label) {
+            $key = trim(mb_strtolower(preg_replace('/^\xEF\xBB\xBF/', '', (string) $label)));
+            $key = trim(preg_replace('/[\s\-\.]+/', '_', $key), '_');
+            $headerKeys[] = $key;
+            $key = $aliases[$key] ?? $key;
+            if (in_array($key, ['product_name', 'quantity', 'unit_cost', 'batch_no', 'expiry_date'], true) && ! in_array($key, $columns, true)) {
+                $columns[$index] = $key;
+            }
+        }
+
+        $missing = array_diff(['product_name', 'quantity', 'unit_cost'], $columns);
+        if ($missing) {
+            fclose($handle);
+
+            if (in_array('quantity', $missing, true)
+                && in_array('category', $headerKeys, true)
+                && in_array('purchase_price', $headerKeys, true)) {
+                return response()->json([
+                    'message' => 'This is a product-catalog CSV. To add products without receiving stock, upload it under Products > Import CSV. Purchase lists require quantity so the invoice total and received stock can be recorded.',
+                ], 422);
+            }
+
+            if (in_array('quantity', $missing, true)) {
+                return response()->json([
+                    'message' => 'Quantity is required for a purchase so the invoice total and received stock can be recorded. To add products without stock, use Products > Import CSV.',
+                ], 422);
+            }
+
+            return response()->json([
+                'message' => 'Required columns are missing: ' . implode(', ', $missing) . '.',
+            ], 422);
+        }
+
+        $products = Product::where('is_active', true)->get(['id', 'name', 'sku', 'unit', 'has_expiry', 'purchase_price'])
+            ->keyBy(fn ($product) => mb_strtolower(trim($product->name)));
+        $rows = [];
+        $errors = [];
+        $lineNumber = 1;
+
+        while (($cells = fgetcsv($handle)) !== false) {
+            $lineNumber++;
+            if (! array_filter($cells, fn ($cell) => trim((string) $cell) !== '')) {
+                continue;
+            }
+            if (count($rows) + count($errors) >= 2000) {
+                fclose($handle);
+
+                return response()->json(['message' => 'The CSV has more than 2,000 rows. Split it into smaller files.'], 422);
+            }
+
+            $line = array_fill_keys(['product_name', 'quantity', 'unit_cost', 'batch_no', 'expiry_date'], '');
+            foreach ($columns as $index => $key) {
+                $line[$key] = trim((string) ($cells[$index] ?? ''));
+            }
+
+            $messages = [];
+            $product = $line['product_name'] !== '' ? $products->get(mb_strtolower($line['product_name'])) : null;
+            if ($line['product_name'] === '') {
+                $messages[] = 'Product name is required.';
+            } elseif (! $product) {
+                $messages[] = "No active product matches '{$line['product_name']}'. Product names must match the catalog.";
+            }
+
+            $quantity = filter_var($line['quantity'], FILTER_VALIDATE_INT);
+            if ($quantity === false || $quantity < 1 || $quantity > 10000000) {
+                $messages[] = 'Quantity must be a whole number greater than zero.';
+            }
+
+            $costValue = str_replace([',', ' '], '', $line['unit_cost']);
+            $unitCost = $costValue !== '' && is_numeric($costValue) ? (float) $costValue : null;
+            if ($unitCost === null || ! is_finite($unitCost) || $unitCost < 0 || $unitCost > 99999999) {
+                $messages[] = 'Unit cost must be a number from 0 to 99,999,999.';
+            }
+
+            if (mb_strlen($line['batch_no']) > 50) {
+                $messages[] = 'Batch number cannot exceed 50 characters.';
+            }
+
+            $expiry = null;
+            if ($line['expiry_date'] !== '') {
+                foreach (['Y-m-d', 'd/m/Y', 'd-m-Y'] as $format) {
+                    $date = \DateTime::createFromFormat('!' . $format, $line['expiry_date']);
+                    $dateErrors = \DateTime::getLastErrors();
+                    if ($date && (! $dateErrors || ($dateErrors['warning_count'] === 0 && $dateErrors['error_count'] === 0))) {
+                        $expiry = $date->format('Y-m-d');
+                        break;
+                    }
+                }
+                if (! $expiry) {
+                    $messages[] = 'Expiry date must use YYYY-MM-DD, DD/MM/YYYY, or DD-MM-YYYY.';
+                } elseif ($expiry < today()->toDateString()) {
+                    $messages[] = 'Expired stock cannot be received.';
+                }
+            }
+
+            if ($messages) {
+                $errors[] = ['row' => $lineNumber, 'product' => $line['product_name'], 'messages' => $messages];
+
+                continue;
+            }
+
+            $rows[] = [
+                'id' => $product->id,
+                'name' => $product->name,
+                'sku' => $product->sku,
+                'unit' => $product->unit,
+                'has_expiry' => (bool) $product->has_expiry,
+                'stock' => 0,
+                'price' => $unitCost,
+                'quantity' => $quantity,
+                'unit_cost' => $unitCost,
+                'batch_no' => $line['batch_no'],
+                'expiry_date' => $expiry ?? '',
+            ];
+        }
+        fclose($handle);
+
+        if ($errors) {
+            return response()->json([
+                'message' => 'Nothing was loaded. Fix the listed CSV rows and upload the file again.',
+                'row_errors' => $errors,
+            ], 422);
+        }
+        if (! $rows) {
+            return response()->json(['message' => 'The CSV has a header but no purchase rows.'], 422);
+        }
+
+        return response()->json(['rows' => $rows, 'count' => count($rows)]);
+    }
+
+    public function importTemplate()
+    {
+        return response()->streamDownload(function () {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['product_name', 'quantity', 'unit_cost', 'batch_no', 'expiry_date']);
+            fclose($out);
+        }, 'king-trader-purchase-template.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     public function show(Purchase $purchase)

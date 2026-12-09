@@ -11,9 +11,10 @@
             <thead>
                 <tr>
                     <th>Product</th>
-                    @if ($kind === 'purchase')<th>Batch no.</th><th>Expiry</th>@endif
+                    @if ($kind === 'purchase')<th>Batch no. (optional)</th><th>Expiry (optional)</th>@endif
                     <th class="num">Quantity</th>
-                    <th class="num">{{ $kind === 'sale' ? 'Price' : 'Cost' }}</th>
+                    <th class="num">{{ $kind === 'sale' ? 'Price' : 'List cost' }}</th>
+                    @if ($kind === 'purchase')<th class="num">Disc %</th>@endif
                     <th class="num">Amount</th>
                     <th></th>
                 </tr>

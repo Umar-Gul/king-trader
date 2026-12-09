@@ -28,11 +28,19 @@ class SaleService
                 throw new BusinessException('This customer is inactive.');
             }
 
-            $lines = collect($data['lines'])->map(fn ($l) => [
-                'product_id' => (int) $l['product_id'],
-                'quantity' => (int) $l['quantity'],
-                'unit_price' => round((float) $l['unit_price'], 2),
-            ])->values();
+            $lines = collect($data['lines'])->map(function ($l) {
+                $list = round((float) ($l['list_price'] ?? $l['unit_price']), 2);
+                $pct = min(max((float) ($l['discount_pct'] ?? 0), 0), 100);
+
+                return [
+                    'product_id' => (int) $l['product_id'],
+                    'quantity' => (int) $l['quantity'],
+                    'list_price' => $list,
+                    'discount_pct' => round($pct, 2),
+                    // Net price after the line discount. Totals, stock and reports use this value.
+                    'unit_price' => round($list * (1 - $pct / 100), 2),
+                ];
+            })->values();
 
             $subtotal = round($lines->sum(fn ($l) => $l['quantity'] * $l['unit_price']), 2);
             $discount = round((float) ($data['discount'] ?? 0), 2);
@@ -87,6 +95,8 @@ class SaleService
                         'batch_id' => $part['batch']->id,
                         'quantity' => $part['quantity'],
                         'unit_price' => $line['unit_price'],
+                        'list_price' => $line['list_price'],
+                        'discount_pct' => $line['discount_pct'],
                         'unit_cost' => $part['cost'],
                         'total' => round($part['quantity'] * $line['unit_price'], 2),
                     ]);

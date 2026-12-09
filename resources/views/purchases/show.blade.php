@@ -5,6 +5,9 @@
 <x-page-header :title="$purchase->invoice_no" :subtitle="$purchase->supplier->name . ' · ' . $purchase->invoice_date->format('d M Y')">
     <a href="{{ route('purchases.index') }}" class="btn btn-outline"><x-icon name="back" class="h-4 w-4" /> Back</a>
     <a href="{{ route('purchases.print', $purchase) }}" target="_blank" class="btn btn-primary">Print</a>
+    @if (! $purchase->isVoid() && auth()->user()->hasPermission('sales'))
+        <a href="{{ route('sales.create', ['from_purchase' => $purchase->id]) }}" class="btn btn-gold">Sale all</a>
+    @endif
     @if (! $purchase->isVoid() && auth()->user()->hasPermission('returns'))
         <a href="{{ route('purchase-returns.create', ['purchase' => $purchase->id]) }}" class="btn btn-outline"><x-icon name="swap" class="h-4 w-4" /> Return items</a>
     @endif
@@ -81,12 +84,32 @@
 @if (! $purchase->isVoid() && auth()->user()->isAdmin() && $purchase->returns->isEmpty())
 <details class="card mt-6">
     <summary class="cursor-pointer px-5 py-3.5 text-sm font-semibold text-red-700">Cancel this purchase (administrator)</summary>
-    <form method="POST" action="{{ route('purchases.void', $purchase) }}" data-confirm="Cancel {{ $purchase->invoice_no }}? The stock is removed again and the supplier balance is reversed." class="card-body flex flex-wrap items-end gap-3 border-t border-slate-200">
+    <form method="POST" action="{{ route('purchases.void', $purchase) }}" data-confirm="Cancel and delete {{ $purchase->invoice_no }}? The stock is removed again, the supplier balance is reversed, and the purchase and its items are deleted. Supplier payments are kept." class="card-body flex flex-wrap items-end gap-3 border-t border-slate-200">
         @csrf
         <div class="grow"><label for="reason" class="label">Reason</label><input id="reason" name="reason" required maxlength="255" class="input"></div>
         <button type="submit" class="btn btn-danger">Cancel purchase</button>
     </form>
     <p class="px-5 pb-4 text-xs text-slate-500">Only possible while all of this purchase's stock is still on the shelf. If part of it was sold, use a return instead.</p>
+</details>
+@endif
+@if ($purchase->isVoid() && auth()->user()->isAdmin())
+<details class="card mt-6">
+    <summary class="cursor-pointer px-5 py-3.5 text-sm font-semibold text-red-700">Delete this cancelled purchase (administrator)</summary>
+    @if ($purchase->returns->isNotEmpty())
+        <div class="card-body border-t border-slate-200">
+            <div class="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                <p class="font-semibold">This purchase cannot be deleted.</p>
+                <p class="mt-1">It has purchase returns linked to it. Those records must stay for the accounts.</p>
+            </div>
+        </div>
+    @else
+        <form method="POST" action="{{ route('purchases.destroy', $purchase) }}" data-confirm="Delete {{ $purchase->invoice_no }}? Its item lines are permanently removed. Supplier payments and products are kept." class="card-body flex flex-wrap items-center gap-3 border-t border-slate-200">
+            @csrf
+            @method('DELETE')
+            <button type="submit" class="btn btn-danger">Delete purchase</button>
+        </form>
+        <p class="px-5 pb-4 text-xs text-slate-500">Permanently removes this purchase and its item lines. Supplier payments stay on record; products stay in the catalogue.</p>
+    @endif
 </details>
 @endif
 @endsection

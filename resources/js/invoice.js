@@ -18,8 +18,8 @@ if (form) {
         const tr = document.createElement('tr');
         tr.dataset.product = p.product_id ?? p.id;
         const pid = p.product_id ?? p.id;
-        const priceName = kind === 'sale' ? 'unit_price' : 'unit_cost';
-        const price = old.unit_price ?? old.unit_cost ?? p.price ?? 0;
+        const priceName = kind === 'sale' ? 'unit_price' : 'list_cost';
+        const price = old.unit_price ?? old.list_cost ?? old.unit_cost ?? p.price ?? 0;
         const qty = old.quantity ?? 1;
 
         let cells = `
@@ -30,24 +30,37 @@ if (form) {
             </td>`;
         if (kind === 'purchase') {
             cells += `
-            <td><input name="lines[${i}][batch_no]" value="${esc(old.batch_no)}" required class="input w-32" placeholder="Batch"></td>
-            <td><input type="date" name="lines[${i}][expiry_date]" value="${esc(old.expiry_date)}" ${p.has_expiry ? 'required' : ''} class="input w-40"></td>`;
+            <td><input name="lines[${i}][batch_no]" value="${esc(old.batch_no)}" class="input w-32" placeholder="Optional"></td>
+            <td><input type="date" name="lines[${i}][expiry_date]" value="${esc(old.expiry_date)}" class="input w-40"></td>`;
         }
         cells += `
             <td><input type="number" min="1" ${kind === 'sale' && p.stock ? `max="${p.stock}"` : ''} step="1" name="lines[${i}][quantity]" value="${qty}" required data-calc class="input w-24 text-right"></td>
             <td><input type="number" min="0" step="0.01" name="lines[${i}][${priceName}]" value="${price}" required data-calc class="input w-28 text-right"></td>
+            ${kind === 'purchase' ? `<td><input type="number" min="0" max="100" step="0.01" name="lines[${i}][discount_pct]" value="${old.discount_pct ?? 0}" data-calc class="input w-20 text-right" aria-label="Discount percent"><input type="hidden" name="lines[${i}][unit_cost]" value="${price}" data-net></td>` : ''}
             <td class="num font-medium" data-line-total>0.00</td>
             <td class="text-right"><button type="button" data-remove class="btn btn-danger btn-sm" aria-label="Remove line">Remove</button></td>`;
         tr.innerHTML = cells;
-        body.appendChild(tr);
+        if (kind === 'purchase') {
+            body.prepend(tr);
+        } else {
+            body.appendChild(tr);
+        }
         recalc();
     }
 
     function recalc() {
         let subtotal = 0;
         body.querySelectorAll('tr').forEach((tr) => {
-            const [q, pr] = tr.querySelectorAll('[data-calc]');
-            const line = (Number(q.value) || 0) * (Number(pr.value) || 0);
+            const inputs = tr.querySelectorAll('[data-calc]');
+            const q = inputs[0];
+            let unit = Number(inputs[1].value) || 0;
+            if (inputs[2]) {
+                // Purchase rows: the net cost after the line discount is what gets saved and costed.
+                const pct = Math.min(Math.max(Number(inputs[2].value) || 0, 0), 100);
+                unit = Math.round(unit * (1 - pct / 100) * 100) / 100;
+                tr.querySelector('[data-net]').value = unit;
+            }
+            const line = (Number(q.value) || 0) * unit;
             tr.querySelector('[data-line-total]').textContent = money(line);
             subtotal += line;
         });
@@ -124,4 +137,70 @@ if (form) {
 
     JSON.parse(form.dataset.old || '[]').forEach((l) => addRow(l, l));
     recalc();
+
+    if (kind === 'purchase') {
+        const csvInput = $('purchase-csv');
+        const csvButton = $('purchase-csv-load');
+        const csvFeedback = $('purchase-csv-feedback');
+
+        const showCsvFeedback = (message, errors = [], success = false) => {
+            csvFeedback.replaceChildren();
+            csvFeedback.className = `rounded-md p-3 text-sm ${success ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-700'}`;
+            const summary = document.createElement('p');
+            summary.textContent = message;
+            csvFeedback.appendChild(summary);
+            if (errors.length) {
+                const list = document.createElement('ul');
+                list.className = 'mt-2 list-inside list-disc space-y-1';
+                errors.forEach((error) => {
+                    const item = document.createElement('li');
+                    item.textContent = `Row ${error.row}${error.product ? ` (${error.product})` : ''}: ${error.messages.join(' ')}`;
+                    list.appendChild(item);
+                });
+                csvFeedback.appendChild(list);
+            }
+        };
+
+        csvButton.addEventListener('click', async () => {
+            const file = csvInput.files?.[0];
+            if (!file) {
+                showCsvFeedback('Choose a CSV file first.');
+                return;
+            }
+            if (body.children.length && !window.confirm('Replace the purchase items currently listed with the rows from this CSV?')) {
+                return;
+            }
+
+            csvButton.disabled = true;
+            csvButton.textContent = 'Loading…';
+            csvFeedback.classList.add('hidden');
+            try {
+                const payload = new FormData();
+                payload.append('file', file);
+                const token = form.querySelector('input[name="_token"]').value;
+                const response = await fetch(form.dataset.csvImport, {
+                    method: 'POST',
+                    headers: { Accept: 'application/json', 'X-CSRF-TOKEN': token },
+                    body: payload,
+                });
+                const result = await response.json();
+                if (!response.ok) {
+                    const validationMessage = result.errors?.file?.join(' ');
+                    showCsvFeedback(validationMessage || result.message || 'The CSV could not be loaded.', result.row_errors || []);
+                    return;
+                }
+
+                body.replaceChildren();
+                index = 0;
+                [...result.rows].reverse().forEach((row) => addRow(row, row));
+                csvInput.value = '';
+                showCsvFeedback(`${result.count} purchase item(s) loaded. Review the list, then post the purchase.`, [], true);
+            } catch (error) {
+                showCsvFeedback('The CSV could not be uploaded. Check your connection and try again.');
+            } finally {
+                csvButton.disabled = false;
+                csvButton.textContent = 'Load purchase items';
+            }
+        });
+    }
 }

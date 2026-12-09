@@ -5,9 +5,11 @@ namespace App\Http\Controllers;
 use App\Exceptions\BusinessException;
 use App\Models\Customer;
 use App\Models\Product;
+use App\Models\Purchase;
 use App\Models\Sale;
 use App\Services\SaleService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class SaleController extends Controller
 {
@@ -30,19 +32,57 @@ class SaleController extends Controller
 
     public function create(Request $request)
     {
+        // Lines that failed validation are restored. Stock and prices are refreshed by the page from the lookup.
         $oldLines = collect(old('lines', []))->map(function ($l) {
             $p = Product::find($l['product_id'] ?? 0);
 
             return $p ? [
-                'product_id' => $p->id, 'name' => $p->name, 'sku' => $p->sku, 'unit' => $p->unit,
-                'stock' => $p->batches()->where(fn ($w) => $w->whereNull('expiry_date')->orWhereDate('expiry_date', '>=', today()))->sum('quantity'),
-                'quantity' => $l['quantity'] ?? 1, 'unit_price' => $l['unit_price'] ?? $p->wholesale_price,
+                'product_id' => $p->id,
+                'quantity' => max(1, (int) ($l['quantity'] ?? 1)),
+                'unit_price' => $l['unit_price'] ?? null,
+                'list_price' => $l['list_price'] ?? null,
+                'discount_pct' => $l['discount_pct'] ?? 0,
             ] : null;
         })->filter()->values();
+
+        // "Sale all" from a purchase: one line per purchased product, capped at the stock that can still be sold.
+        // Prices are left blank so the page fills them from the wholesale price.
+        if ($request->filled('from_purchase')) {
+            $purchase = Purchase::with('items.product')->find($request->integer('from_purchase'));
+
+            if ($purchase && ! $purchase->isVoid()) {
+                $oldLines = $purchase->items
+                    ->filter(fn ($item) => $item->product && $item->product->is_active)
+                    ->map(function ($item) {
+                        $sellable = (int) DB::table('batches')
+                            ->where('product_id', $item->product_id)
+                            ->where('quantity', '>', 0)
+                            ->where(fn ($q) => $q->whereNull('expiry_date')->orWhereDate('expiry_date', '>=', today()))
+                            ->sum('quantity');
+                        $qty = min((int) $item->quantity, $sellable);
+
+                        return $qty > 0 ? ['product_id' => $item->product_id, 'quantity' => $qty, 'unit_price' => null] : null;
+                    })
+                    ->filter()->values();
+            }
+        }
+
+        $productData = Product::where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'sku', 'unit'])
+            ->map(fn ($p) => [
+                'id' => $p->id,
+                'label' => $p->sku ? "{$p->name} ({$p->sku})" : $p->name,
+                'name' => $p->name,
+                'sku' => $p->sku,
+                'unit' => $p->unit,
+            ])
+            ->values();
 
         return view('sales.create', [
             'customers' => Customer::where('is_active', true)->orderBy('name')->get(),
             'selectedCustomer' => old('customer_id', $request->query('customer')),
+            'productData' => $productData,
             'oldLines' => $oldLines,
         ]);
     }
@@ -61,6 +101,8 @@ class SaleController extends Controller
             'lines.*.product_id' => ['required', 'exists:products,id'],
             'lines.*.quantity' => ['required', 'integer', 'min:1', 'max:10000000'],
             'lines.*.unit_price' => ['required', 'numeric', 'min:0', 'max:99999999'],
+            'lines.*.list_price' => ['nullable', 'numeric', 'min:0', 'max:99999999'],
+            'lines.*.discount_pct' => ['nullable', 'numeric', 'min:0', 'max:100'],
         ], ['lines.required' => 'Add at least one product to the invoice.']);
 
         try {
