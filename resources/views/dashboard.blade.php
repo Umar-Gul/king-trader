@@ -7,6 +7,17 @@
     $greeting = $hour < 12 ? 'Good morning' : ($hour < 17 ? 'Good afternoon' : 'Good evening');
     $me = auth()->user();
     $attentionCount = (int) $lowStockCount + (int) $expiredCount + (int) $nearExpiryCount;
+    $sparkSales = collect($trend)->pluck('sales')->all();
+    $sparkPurch = collect($trend)->pluck('purchases')->all();
+    // Change vs the 7 days before the latest 7 (needs at least 14 days of data)
+    $changeOf = function ($key) use ($trend) {
+        $s = collect($trend)->pluck($key)->map(fn ($v) => (float) $v)->values();
+        $last = $s->slice(-7)->sum();
+        $prev = $s->slice(-14, 7)->sum();
+        return $s->count() >= 14 && $prev > 0 ? round(($last - $prev) / $prev * 100, 1) : null;
+    };
+    $salesDelta = $changeOf('sales');
+    $purchDelta = $changeOf('purchases');
 @endphp
 
 <style>
@@ -30,70 +41,71 @@
 </style>
 
 {{-- Header --}}
-<section class="kt-rise card overflow-hidden" style="--d:0ms" aria-labelledby="hero-title">
-    <div class="h-1 bg-gold-500" aria-hidden="true"></div>
-    <div class="flex flex-col gap-5 p-6 lg:flex-row lg:items-center lg:justify-between">
+<section class="kt-rise card kt-hero overflow-hidden" style="--d:0ms" aria-labelledby="hero-title">
+    <div class="flex flex-col gap-5 p-6 sm:p-7 lg:flex-row lg:items-center lg:justify-between">
         <div class="min-w-0">
-            <p class="text-xs font-semibold uppercase tracking-wider text-gold-700">{{ now()->format('l, d F Y') }}</p>
-            <h1 id="hero-title" class="mt-1 text-2xl font-semibold text-navy-900">{{ $greeting }}, {{ $me->name }}</h1>
+            <p class="kt-eyebrow">{{ now()->format('l, d F Y') }}</p>
+            <h1 id="hero-title" class="kt-title mt-2 text-4xl lg:whitespace-nowrap">{{ $greeting }}, {{ $me->name }}</h1>
+            <div class="mt-4 flex flex-wrap items-center gap-3">
             @if ($attentionCount)
-                <p class="mt-2 inline-flex items-center gap-2 text-sm text-slate-600">
-                    <span class="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true"></span>
+                <span class="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-sm text-amber-100 ring-1 ring-white/15">
+                    <span class="h-2 w-2 rounded-full bg-amber-400 shadow-[0_0_10px_rgb(251_191_36/0.9)]" aria-hidden="true"></span>
                     {{ $attentionCount }} {{ \Illuminate\Support\Str::plural('item', $attentionCount) }} need attention
                 </p>
             @else
-                <p class="mt-2 inline-flex items-center gap-2 text-sm text-slate-600">
-                    <span class="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true"></span>
+                <span class="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-sm text-emerald-100 ring-1 ring-white/15">
+                    <span class="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_10px_rgb(52_211_153/0.9)]" aria-hidden="true"></span>
                     Stock and expiry are on track
                 </p>
             @endif
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
             @if ($me->hasPermission('sales'))
                 <a href="{{ route('sales.create') }}" class="btn btn-gold"><x-icon name="cart" class="h-4 w-4" /> New sale</a>
             @endif
             @if ($me->hasPermission('purchases'))
-                <a href="{{ route('purchases.quick') }}" class="btn btn-outline"><x-icon name="plus" class="h-4 w-4" /> Quick buy</a>
-                <a href="{{ route('purchases.create') }}" class="btn btn-outline"><x-icon name="truck" class="h-4 w-4" /> New purchase</a>
+                <a href="{{ route('purchases.quick') }}" class="btn btn-glass"><x-icon name="plus" class="h-4 w-4" /> Quick buy</a>
+                <a href="{{ route('purchases.create') }}" class="btn btn-glass"><x-icon name="truck" class="h-4 w-4" /> New purchase</a>
             @endif
             @if ($me->hasPermission('payments'))
-                <a href="{{ route('payments.create', 'receipt') }}" class="btn btn-outline"><x-icon name="cash" class="h-4 w-4" /> Receive payment</a>
+                <a href="{{ route('payments.create', 'receipt') }}" class="btn btn-glass"><x-icon name="cash" class="h-4 w-4" /> Receive payment</a>
             @endif
             @if ($me->hasPermission('products'))
-                <a href="{{ route('price-list.index') }}" class="btn btn-outline"><x-icon name="cash" class="h-4 w-4" /> Price list</a>
+                <a href="{{ route('price-list.index') }}" class="btn btn-glass"><x-icon name="cash" class="h-4 w-4" /> Price list</a>
             @endif
+            </div>
+            </div>
         </div>
+
     </div>
 </section>
 
 {{-- Money --}}
-<section aria-labelledby="money-heading" class="mt-8 space-y-3">
-    <h2 id="money-heading" class="kt-rise text-xs font-semibold uppercase tracking-wider text-slate-500" style="--d:90ms">Money</h2>
+<section aria-labelledby="money-heading" class="mt-6 space-y-3">
+    <h2 id="money-heading" class="kt-rise kt-section" style="--d:90ms">Money</h2>
     <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div class="kt-rise" style="--d:120ms"><x-stat-card title="Today's sales" :money="$todaySales" icon="cart" tone="gold" /></div>
-        <div class="kt-rise" style="--d:180ms"><x-stat-card title="Today's purchases" :money="$todayPurchases" icon="truck" tone="navy" /></div>
-        <div class="kt-rise" style="--d:240ms"><x-stat-card title="Customers owe us" :money="$customerDues" icon="users" tone="amber" :href="route('customers.index', ['status' => 'due'])" /></div>
-        <div class="kt-rise" style="--d:300ms"><x-stat-card title="We owe suppliers" :money="$supplierDues" icon="cash" tone="red" :href="route('suppliers.index', ['status' => 'due'])" /></div>
+        <div class="kt-rise" style="--d:120ms"><x-stat-card title="Today's sales" :money="$todaySales" icon="cart" tone="gold" :spark="$sparkSales" :delta="$salesDelta" /></div>
+        <div class="kt-rise" style="--d:180ms"><x-stat-card title="Today's purchases" :money="$todayPurchases" icon="truck" tone="navy" :spark="$sparkPurch" :delta="$purchDelta" /></div>
+        <div class="kt-rise" style="--d:240ms"><x-stat-card title="Customers owe us" :money="$customerDues" icon="users" tone="amber" :href="route('customers.index', ['status' => 'due'])" :sub="'Owed to us by customers'" /></div>
+        <div class="kt-rise" style="--d:300ms"><x-stat-card title="We owe suppliers" :money="$supplierDues" icon="cash" tone="red" :href="route('suppliers.index', ['status' => 'due'])" :sub="'Owed by us to suppliers'" /></div>
     </div>
 </section>
 
 {{-- Stock health --}}
-<section aria-labelledby="stock-heading" class="mt-8 space-y-3">
-    <h2 id="stock-heading" class="kt-rise text-xs font-semibold uppercase tracking-wider text-slate-500" style="--d:330ms">Stock health</h2>
+<section aria-labelledby="stock-heading" class="mt-6 space-y-3">
+    <h2 id="stock-heading" class="kt-rise kt-section" style="--d:330ms">Stock health</h2>
     <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div class="kt-rise" style="--d:360ms"><x-stat-card title="Low stock" :value="$lowStockCount" icon="alert" tone="amber" :href="route('products.index', ['status' => 'low'])" :sub="$outOfStockCount . ' out of stock'" /></div>
-        <div class="kt-rise" style="--d:420ms"><x-stat-card title="Expired batches" :value="$expiredCount" icon="clock" tone="red" :href="route('inventory.index', ['status' => 'expired'])" /></div>
+        <div class="kt-rise" style="--d:420ms"><x-stat-card title="Expired batches" :value="$expiredCount" icon="clock" tone="red" :href="route('inventory.index', ['status' => 'expired'])" :sub="'Past their expiry date'" /></div>
         <div class="kt-rise" style="--d:480ms"><x-stat-card title="Expiring soon" :value="$nearExpiryCount" icon="clock" tone="amber" :href="route('inventory.index', ['status' => 'near'])" :sub="'Within ' . $nearDays . ' days'" /></div>
-        <div class="kt-rise" style="--d:540ms"><x-stat-card title="Stock value at cost" :money="$inventoryValue" icon="archive" tone="green" :href="route('inventory.index')" /></div>
+        <div class="kt-rise" style="--d:540ms"><x-stat-card title="Stock value at cost" :money="$inventoryValue" icon="archive" tone="green" :href="route('inventory.index')" :sub="'At purchase cost'" /></div>
     </div>
 </section>
 
 @include('dashboard-charts')
 
 {{-- Needs attention --}}
-<section aria-labelledby="attention-heading" class="mt-8 space-y-3">
-    <h2 id="attention-heading" class="kt-rise text-xs font-semibold uppercase tracking-wider text-slate-500" style="--d:600ms">Needs attention</h2>
+<section aria-labelledby="attention-heading" class="mt-6 space-y-3">
+    <h2 id="attention-heading" class="kt-rise kt-section" style="--d:600ms">Needs attention</h2>
     <div class="grid gap-6 xl:grid-cols-2">
         <div class="kt-rise card overflow-hidden transition-shadow hover:shadow-md" style="--d:640ms">
             <div class="card-header">
@@ -152,8 +164,8 @@
 </section>
 
 {{-- Activity --}}
-<section aria-labelledby="activity-heading" class="mt-8 space-y-3">
-    <h2 id="activity-heading" class="kt-rise text-xs font-semibold uppercase tracking-wider text-slate-500" style="--d:0ms">Activity</h2>
+<section aria-labelledby="activity-heading" class="mt-6 space-y-3">
+    <h2 id="activity-heading" class="kt-rise kt-section" style="--d:0ms">Activity</h2>
 
     <div class="grid gap-6 xl:grid-cols-2">
         {{-- Recent transactions --}}

@@ -162,6 +162,15 @@ class ProductImportService
             }
 
             foreach ($preview['duplicates'] as $d) {
+                // Existing product in this list: not created again, but still bought so the whole list is one purchase.
+                $qty = self::number((string) $d['opening_qty']);
+                if (! empty($d['product_id']) && $qty !== null && $qty > 0 && floor($qty) == $qty && $d['new_cost'] !== null) {
+                    $purchaseLines[] = [
+                        'product_id' => $d['product_id'], 'name' => $d['name'], 'quantity' => (int) $qty,
+                        'unit_cost' => (float) $d['new_cost'], 'batch_no' => (string) $d['batch_no'], 'expiry_date' => null,
+                    ];
+                }
+
                 if (empty($d['product_id']) || ! $d['price_changed']) {
                     continue;
                 }
@@ -195,6 +204,8 @@ class ProductImportService
             'incoming_wholesale_price' => $row['wholesale_price'],
             'new_cost' => $newCost,
             'new_wholesale' => $newWholesale,
+            'opening_qty' => $row['opening_qty'],
+            'batch_no' => $row['batch_no'],
             'price_changed' => $existing['id'] !== null && ($costChanged || $wholesaleChanged),
         ];
     }

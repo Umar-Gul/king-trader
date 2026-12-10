@@ -91,7 +91,7 @@
 
 <section aria-labelledby="charts-heading" class="mt-8 space-y-3">
     <div class="flex flex-wrap items-end justify-between gap-3">
-        <h2 id="charts-heading" class="kt-rise text-xs font-semibold uppercase tracking-wider text-slate-500" style="--d:0ms">Trends and mix</h2>
+        <h2 id="charts-heading" class="kt-rise kt-section" style="--d:0ms">Trends and mix</h2>
 
         <nav aria-label="Chart period" class="kt-rise inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-medium" style="--d:0ms">
             @foreach ([7, 30, 90] as $p)

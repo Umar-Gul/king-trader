@@ -13,19 +13,28 @@ use Illuminate\Support\Facades\Hash;
  */
 class KingTraderSeeder extends Seeder
 {
-    public function run(): void
-    {
-        if (! User::where('role', 'admin')->exists()) {
-            User::firstOrCreate(
-                ['email' => 'admin@kingtrader.test'],
-                [
-                    'name' => 'Administrator',
-                    'password' => Hash::make('ChangeMe@123'),
-                    'role' => 'admin',
-                    'is_active' => true,
-                ]
-            );
-        }
+
+public function run(): void
+{
+    User::updateOrCreate(
+        ['email' => 'admin@kingtrader.com'],
+        [
+            'name' => 'UMAR GUL',
+            'password' => Hash::make('password'),
+            'role' => 'admin',
+            'is_active' => true,
+        ]
+    );
+
+    foreach ([
+        'Medicines', 'Injections & IV Fluids', 'Surgical Instruments',
+        'Surgical Disposables', 'Dressings & Bandages', 'Gloves & Masks',
+        'Diagnostic Equipment', 'Hospital Furniture & Equipment',
+    ] as $name) {
+        Category::firstOrCreate(['name' => $name]);
+    }
+
+
 
         foreach ([
             'Medicines', 'Injections & IV Fluids', 'Surgical Instruments', 'Surgical Disposables',

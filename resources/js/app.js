@@ -1,5 +1,6 @@
 import './bootstrap';
 import './invoice';
+import './ui';
 
 // Responsive sidebar
 const sidebar = document.getElementById('sidebar');

@@ -81,7 +81,7 @@
         <div class="card mb-6 overflow-hidden">
             <div class="card-header">
                 <h2 class="card-title">{{ count($result['duplicates']) }} duplicate row(s) {{ empty($result['errors']) ? 'skipped' : 'will be skipped' }}</h2>
-                <p class="mt-1 text-sm text-slate-600">Existing products were left unchanged. Compare the saved prices with the prices in your CSV.</p>
+                <p class="mt-1 text-sm text-slate-600">Existing products were not created again. Their quantities are still included in Purchase All. Compare the saved prices with the prices in your CSV.</p>
             </div>
             <div class="overflow-x-auto">
                 <table class="tbl">

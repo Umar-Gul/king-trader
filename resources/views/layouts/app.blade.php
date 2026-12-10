@@ -8,7 +8,10 @@
     <title>@yield('title', 'Dashboard') | {{ config('kingtrader.name') }}</title>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
-<body class="min-h-screen bg-slate-100 text-slate-800 antialiased">
+<body class="min-h-screen text-slate-800 antialiased">
+<div class="kt-scene" aria-hidden="true">
+    <div class="kt-logo-3d"><img src="{{ asset('images/king-trader-logo-hd.png') }}" alt=""></div>
+</div>
 @php
     $user = auth()->user();
     $menu = [
@@ -46,11 +49,11 @@
     ];
 @endphp
 
-<div id="sidebar-overlay" class="fixed inset-0 z-30 hidden bg-navy-950/60 lg:hidden"></div>
+<div id="sidebar-overlay" class="fixed inset-0 z-30 hidden bg-navy-950/60 backdrop-blur-sm lg:hidden"></div>
 
-<aside id="sidebar" class="fixed inset-y-0 left-0 z-40 flex w-64 -translate-x-full flex-col bg-navy-900 transition-transform duration-200 lg:translate-x-0 print:hidden">
-    <div class="flex items-center gap-3 border-b border-navy-700 px-5 py-4">
-        <img src="{{ asset('images/king-trader-logo-transparent.png') }}" alt="King Trader Surgical Supplier" class="h-12 w-auto max-w-full">
+<aside id="sidebar" class="fixed inset-y-0 left-0 z-40 flex w-64 -translate-x-full flex-col kt-sidebar transition-transform duration-300 ease-out lg:translate-x-0 print:hidden">
+    <div class="kt-brand flex items-center gap-3 px-5 py-5">
+        <img src="{{ asset('images/king-trader-logo-transparent.png') }}" alt="King Trader Surgical Supplier" class="h-16 w-auto max-w-full">
         <button type="button" data-sidebar-toggle class="ml-auto text-navy-200 hover:text-white lg:hidden" aria-label="Close menu">
             <x-icon name="close" />
         </button>
@@ -61,7 +64,7 @@
             @php $visible = collect($items)->filter(fn ($i) => $i[4] === null || $user->hasPermission($i[4])); @endphp
             @if ($visible->isNotEmpty())
                 <div>
-                    <p class="mb-1 px-3 text-xs font-medium text-navy-300">{{ $group }}</p>
+                    <p class="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-navy-400">{{ $group }}</p>
                     <div class="space-y-0.5">
                         @foreach ($visible as [$label, $route, $icon, $pattern])
                             <a href="{{ route($route) }}" class="nav-link {{ request()->routeIs($pattern) ? 'nav-link-active' : '' }}">
@@ -75,9 +78,9 @@
         @endforeach
     </nav>
 
-    <div class="border-t border-navy-700 p-4">
+    <div class="border-t border-white/10 p-4">
         <div class="mb-3 flex items-center gap-3">
-            <span class="flex h-9 w-9 items-center justify-center rounded-full bg-navy-700 text-sm font-semibold text-gold-300">{{ strtoupper(substr($user->name, 0, 1)) }}</span>
+            <span class="flex h-9 w-9 items-center justify-center rounded-full bg-linear-to-br from-gold-400 to-gold-600 text-sm font-semibold text-white shadow-md shadow-gold-900/30 ring-2 ring-white/10">{{ strtoupper(substr($user->name, 0, 1)) }}</span>
             <span class="min-w-0 leading-tight">
                 <a href="{{ route('account.edit') }}" title="My account and password" class="block truncate text-sm font-medium text-white hover:text-gold-300">{{ $user->name }}</a>
                 <span class="block text-xs text-navy-300">{{ $user->isAdmin() ? 'Administrator' : 'Staff' }}</span>
@@ -91,22 +94,23 @@
 </aside>
 
 <div class="lg:pl-64 print:pl-0">
-    <header class="sticky top-0 z-20 flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3 lg:hidden print:hidden">
-        <button type="button" data-sidebar-toggle class="rounded-md p-1.5 text-navy-800 hover:bg-slate-100" aria-label="Open menu">
+    <header class="kt-topbar sticky top-0 z-20 flex items-center gap-3 px-4 py-3 lg:hidden print:hidden">
+        <button type="button" data-sidebar-toggle class="rounded-md p-1.5 text-gold-300 hover:bg-white/10" aria-label="Open menu">
             <x-icon name="menu" class="h-6 w-6" />
         </button>
-        <span class="text-sm font-semibold text-navy-900">{{ config('kingtrader.name') }}</span>
+        <img src="{{ asset('images/king-trader-logo-transparent.png') }}" alt="" class="h-9 w-auto">
+        <span class="sr-only">{{ config('kingtrader.name') }}</span>
     </header>
 
     <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
         @if (session('success'))
-            <div data-autodismiss class="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{{ session('success') }}</div>
+            <div data-autodismiss class="mb-4 flex items-center gap-3 rounded-2xl border border-emerald-200/80 bg-white/75 px-4 py-3 text-sm font-medium text-emerald-800 shadow-sm backdrop-blur-md">{{ session('success') }}</div>
         @endif
         @if (session('error'))
-            <div class="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{{ session('error') }}</div>
+            <div class="mb-4 rounded-2xl border border-red-200/80 bg-white/75 px-4 py-3 text-sm font-medium text-red-800 shadow-sm backdrop-blur-md">{{ session('error') }}</div>
         @endif
         @if ($errors->any())
-            <div class="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            <div class="mb-4 rounded-2xl border border-red-200/80 bg-white/75 px-4 py-3 text-sm font-medium text-red-800 shadow-sm backdrop-blur-md">
                 <p class="font-medium">Please fix the following:</p>
                 <ul class="mt-1 list-inside list-disc">
                     @foreach ($errors->all() as $error)
