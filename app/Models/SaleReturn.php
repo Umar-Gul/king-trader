@@ -15,6 +15,7 @@ class SaleReturn extends Model
         return ['return_date' => 'date', 'total' => 'decimal:2', 'refund_amount' => 'decimal:2'];
     }
 
+    public function isVoid(): bool { return $this->status === 'void'; }
     public function sale(): BelongsTo { return $this->belongsTo(Sale::class); }
     public function customer(): BelongsTo { return $this->belongsTo(Customer::class); }
     public function user(): BelongsTo { return $this->belongsTo(User::class); }

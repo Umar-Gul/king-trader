@@ -75,7 +75,9 @@ class ProductImportService
                 continue;
             }
 
-            $existing = $bySku ?? $byName;
+            // Same name at a different price: keep it as a separate product rather than treating it as a duplicate.
+            $keepSeparate = $byName && ! $bySku && ! $this->samePrice($byName, $row);
+            $existing = $keepSeparate ? null : ($bySku ?? $byName);
             if ($existing) {
                 $duplicates[] = $this->duplicateReport($row, [
                     'id' => $existing->id, 'name' => $existing->name,
@@ -85,7 +87,9 @@ class ProductImportService
                 continue;
             }
 
-            $prior = $seenNames[$nameKey] ?? ($skuKey ? ($seenSkus[$skuKey] ?? null) : null);
+            // Same name at the same price is one product. The same name at another price is another product.
+            $priceKey = $nameKey . '|' . (self::number($row['purchase_price']) ?? '');
+            $prior = $seenNames[$priceKey] ?? ($skuKey ? ($seenSkus[$skuKey] ?? null) : null);
             if ($prior) {
                 $duplicates[] = $this->duplicateReport($row, [
                     'id' => null, 'name' => $prior['name'],
@@ -95,12 +99,12 @@ class ProductImportService
                 continue;
             }
 
-            $seenNames[$nameKey] = [
+            $seenNames[$priceKey] = [
                 'row' => $row['_line'], 'name' => $row['name'],
                 'purchase_price' => $row['purchase_price'], 'wholesale_price' => $row['wholesale_price'],
             ];
             if ($skuKey) {
-                $seenSkus[$skuKey] = $seenNames[$nameKey];
+                $seenSkus[$skuKey] = $seenNames[$priceKey];
             }
             $newRows[] = $row;
         }
@@ -182,6 +186,17 @@ class ProductImportService
         });
 
         return ['created' => count($preview['clean']), 'stocked' => count($purchaseLines), 'prices_updated' => $pricesUpdated, 'errors' => [], 'warnings' => $warnings, 'duplicates' => $duplicates, 'purchase_lines' => $purchaseLines];
+    }
+
+    /** True when the CSV purchase price equals the saved purchase price of an existing product. */
+    private function samePrice($existing, array $row): bool
+    {
+        $incoming = self::number($row['purchase_price']);
+        if ($incoming === null) {
+            return true;
+        }
+
+        return round($incoming, 2) === round((float) $existing->purchase_price, 2);
     }
 
     /** @param array{id:?int, name:string, purchase_price:mixed, wholesale_price:mixed} $existing */
@@ -319,8 +334,8 @@ class ProductImportService
                 $m[] = 'Name is required.';
             } elseif (mb_strlen($name) > 200) {
                 $m[] = 'Name is longer than 200 characters.';
-            } elseif (isset($seenNames[mb_strtolower($name)])) {
-                $m[] = 'A product with this name already exists (or appears twice in the file).';
+            } elseif (isset($seenNames[mb_strtolower($name) . '|' . (self::number($r['purchase_price']) ?? '')])) {
+                $m[] = 'A product with this name and price already exists (or appears twice in the file).';
             }
 
             // Category is optional: blank means General. A category that does not exist yet is created on import.
@@ -417,7 +432,7 @@ class ProductImportService
                 continue;
             }
 
-            $seenNames[mb_strtolower($name)] = true;
+            $seenNames[mb_strtolower($name) . '|' . (self::number($r['purchase_price']) ?? '')] = true;
             if ($sku !== null) {
                 $seenSkus[mb_strtolower($sku)] = true;
             }

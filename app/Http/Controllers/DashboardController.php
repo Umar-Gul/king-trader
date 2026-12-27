@@ -28,8 +28,8 @@ class DashboardController extends Controller
         }
 
         return view('dashboard', [
-            'todaySales' => (float) Sale::where('status', 'posted')->whereDate('invoice_date', today())->sum('total'),
-            'todayPurchases' => (float) Purchase::where('status', 'posted')->whereDate('invoice_date', today())->sum('total'),
+            'todaySales' => (float) Sale::where('status', 'posted')->whereDate('invoice_date', today())->sum(DB::raw('total - returned')),
+            'todayPurchases' => (float) Purchase::where('status', 'posted')->whereDate('invoice_date', today())->sum(DB::raw('total - returned')),
             'customerDues' => (float) Customer::where('balance', '>', 0)->sum('balance'),
             'supplierDues' => (float) Supplier::where('balance', '>', 0)->sum('balance'),
             'inventoryValue' => (float) DB::table('batches')->sum(DB::raw('quantity * purchase_price')),
@@ -132,15 +132,15 @@ class DashboardController extends Controller
     /** Latest sales, purchases and payments in one list. */
     private function recentTransactions()
     {
-        $sales = Sale::with('customer')->latest('id')->limit(6)->get()->map(fn ($s) => [
+        $sales = Sale::with('customer')->where('status', '!=', 'void')->latest('id')->limit(6)->get()->map(fn ($s) => [
             'when' => $s->created_at, 'kind' => 'Sale', 'ref' => $s->invoice_no, 'party' => $s->customer->name,
             'amount' => (float) $s->total, 'void' => $s->isVoid(), 'url' => route('sales.show', $s), 'in' => true,
         ]);
-        $purchases = Purchase::with('supplier')->latest('id')->limit(6)->get()->map(fn ($p) => [
+        $purchases = Purchase::with('supplier')->where('status', '!=', 'void')->latest('id')->limit(6)->get()->map(fn ($p) => [
             'when' => $p->created_at, 'kind' => 'Purchase', 'ref' => $p->invoice_no, 'party' => $p->supplier->name,
             'amount' => (float) $p->total, 'void' => $p->isVoid(), 'url' => route('purchases.show', $p), 'in' => false,
         ]);
-        $payments = Payment::with(['customer', 'supplier'])->whereNull('reference_id')->latest('id')->limit(6)->get()->map(fn ($p) => [
+        $payments = Payment::with(['customer', 'supplier'])->whereNull('reference_id')->where('status', '!=', 'void')->latest('id')->limit(6)->get()->map(fn ($p) => [
             'when' => $p->created_at, 'kind' => $p->isReceipt() ? 'Receipt' : 'Payment', 'ref' => $p->voucher_no,
             'party' => $p->party?->name, 'amount' => (float) $p->amount, 'void' => $p->isVoid(),
             'url' => route('payments.show', $p), 'in' => $p->isReceipt(),

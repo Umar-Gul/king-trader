@@ -5,6 +5,9 @@
 <x-page-header :title="$sale->invoice_no" :subtitle="$sale->customer->name . ' · ' . $sale->invoice_date->format('d M Y')">
     <a href="{{ route('sales.index') }}" class="btn btn-outline"><x-icon name="back" class="h-4 w-4" /> Back</a>
     <a href="{{ route('sales.print', $sale) }}" target="_blank" class="btn btn-primary">Print invoice</a>
+    @if (auth()->user()->hasPermission('sales'))
+        <a href="{{ route('sales.create', ['from_sale' => $sale->id, 'customer' => $sale->customer_id]) }}" class="btn btn-gold"><x-icon name="cart" class="h-4 w-4" /> Sell again</a>
+    @endif
     @if (! $sale->isVoid() && auth()->user()->hasPermission('returns'))
         <a href="{{ route('sale-returns.create', ['sale' => $sale->id]) }}" class="btn btn-outline"><x-icon name="swap" class="h-4 w-4" /> Return items</a>
     @endif
@@ -21,7 +24,7 @@
 
 <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
     <x-stat-card title="Invoice total" :money="$sale->total" icon="cart" tone="navy" />
-    <x-stat-card title="Paid" :money="$sale->paid" icon="cash" tone="green" />
+    <x-stat-card title="Paid" :money="max((float) $sale->paid - (float) $sale->refunded, 0)" icon="cash" tone="green" />
     <x-stat-card title="Returns credited" :money="$sale->returned" icon="swap" tone="amber" />
     <x-stat-card title="Still due on invoice" :money="$sale->isVoid() ? 0 : max($sale->due, 0)" icon="alert" :tone="$sale->due > 0 && ! $sale->isVoid() ? 'red' : 'green'" />
 </div>
@@ -68,7 +71,7 @@
     <div class="card overflow-hidden">
         <div class="card-header"><h2 class="card-title">Returns</h2></div>
         <table class="tbl"><tbody>
-        @forelse ($sale->returns as $r)
+        @forelse ($sale->returns->where('status', '!=', 'void') as $r)
             <tr><td><a href="{{ route('sale-returns.show', $r) }}" class="font-medium text-navy-800 hover:text-gold-600">{{ $r->return_no }}</a></td><td>{{ $r->return_date->format('d M Y') }}</td><td class="num"><x-money :value="$r->total" /></td></tr>
         @empty
             <tr><td class="py-6 text-center text-slate-500">No returns.</td></tr>
@@ -78,7 +81,29 @@
 </div>
 @endif
 
-@if (! $sale->isVoid() && auth()->user()->isAdmin() && $sale->returns->isEmpty())
+@if (! $sale->isVoid() && auth()->user()->isAdmin())
+<details class="card mt-6">
+    <summary class="cursor-pointer px-5 py-3.5 text-sm font-semibold text-slate-700">Change invoice date (administrator)</summary>
+    <form method="POST" action="{{ route('sales.date', $sale) }}" class="card-body flex flex-wrap items-end gap-3 border-t border-slate-200">
+        @csrf
+        <div><label for="invoice_date" class="label">Correct date</label><input id="invoice_date" type="date" name="invoice_date" value="{{ $sale->invoice_date->format('Y-m-d') }}" max="{{ now()->format('Y-m-d') }}" required class="input"></div>
+        <button type="submit" class="btn btn-outline">Save date</button>
+    </form>
+</details>
+@endif
+@if (auth()->user()->isAdmin() && $sale->returns->where('status', '!=', 'void')->isNotEmpty())
+<details class="card mt-6">
+    <summary class="cursor-pointer px-5 py-3.5 text-sm font-semibold text-red-700">Cancel a return (administrator)</summary>
+    @foreach ($sale->returns->where('status', '!=', 'void') as $r)
+    <form method="POST" action="{{ route('sale-returns.cancel', $r) }}" data-confirm="Cancel return {{ $r->return_no }}? The returned stock is taken back out and the customer balance and refund are reversed." class="card-body flex flex-wrap items-end gap-3 border-t border-slate-200">
+        @csrf
+        <div class="grow"><label class="label">{{ $r->return_no }}: reason</label><input name="reason" required maxlength="255" class="input"></div>
+        <button type="submit" class="btn btn-danger">Cancel return</button>
+    </form>
+    @endforeach
+</details>
+@endif
+@if (! $sale->isVoid() && auth()->user()->isAdmin() && $sale->returns->where('status', '!=', 'void')->isEmpty())
 <details class="card mt-6">
     <summary class="cursor-pointer px-5 py-3.5 text-sm font-semibold text-red-700">Cancel this invoice (administrator)</summary>
     <form method="POST" action="{{ route('sales.void', $sale) }}" data-confirm="Cancel {{ $sale->invoice_no }}? Stock returns to its batches and the customer balance is reversed." class="card-body flex flex-wrap items-end gap-3 border-t border-slate-200">

@@ -14,16 +14,22 @@ class PaymentController extends Controller
     public function index(Request $request)
     {
         $payments = Payment::with(['customer', 'supplier'])
-            ->when($request->filled('type'), fn ($q) => $q->where('type', $request->type))
+            ->select('payments.*')
+            ->leftJoin('customers', 'customers.id', '=', 'payments.customer_id')
+            ->leftJoin('suppliers', 'suppliers.id', '=', 'payments.supplier_id')
+            ->when($request->filled('type'), fn ($q) => $q->where('payments.type', $request->type))
             ->when($request->filled('q'), function ($q) use ($request) {
                 $s = '%' . $request->q . '%';
-                $q->where(fn ($w) => $w->where('voucher_no', 'like', $s)
-                    ->orWhereHas('customer', fn ($c) => $c->where('name', 'like', $s))
-                    ->orWhereHas('supplier', fn ($c) => $c->where('name', 'like', $s)));
+                $q->where(fn ($w) => $w->where('payments.voucher_no', 'like', $s)
+                    ->orWhere('customers.name', 'like', $s)
+                    ->orWhere('suppliers.name', 'like', $s));
             })
-            ->when($request->filled('from'), fn ($q) => $q->whereDate('payment_date', '>=', $request->from))
-            ->when($request->filled('to'), fn ($q) => $q->whereDate('payment_date', '<=', $request->to))
-            ->latest('payment_date')->latest('id')
+            ->when($request->filled('from'), fn ($q) => $q->whereDate('payments.payment_date', '>=', $request->from))
+            ->when($request->filled('to'), fn ($q) => $q->whereDate('payments.payment_date', '<=', $request->to))
+            ->orderByRaw('COALESCE(customers.name, suppliers.name) IS NULL')
+            ->orderByRaw('LOWER(COALESCE(customers.name, suppliers.name))')
+            ->orderByDesc('payments.payment_date')
+            ->orderByDesc('payments.id')
             ->paginate(25)->withQueryString();
 
         return view('payments.index', ['payments' => $payments]);

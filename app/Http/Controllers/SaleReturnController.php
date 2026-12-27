@@ -13,11 +13,17 @@ class SaleReturnController extends Controller
     public function index(Request $request)
     {
         $returns = SaleReturn::with(['sale', 'customer'])
+            ->select('sale_returns.*')
+            ->leftJoin('customers', 'customers.id', '=', 'sale_returns.customer_id')
             ->when($request->filled('q'), function ($q) use ($request) {
                 $s = '%' . $request->q . '%';
-                $q->where(fn ($w) => $w->where('return_no', 'like', $s)->orWhereHas('customer', fn ($c) => $c->where('name', 'like', $s)));
+                $q->where(fn ($w) => $w->where('sale_returns.return_no', 'like', $s)->orWhere('customers.name', 'like', $s));
             })
-            ->latest('return_date')->latest('id')->paginate(20)->withQueryString();
+            ->orderByRaw('customers.name IS NULL')
+            ->orderByRaw('LOWER(customers.name)')
+            ->orderByDesc('sale_returns.return_date')
+            ->orderByDesc('sale_returns.id')
+            ->paginate(20)->withQueryString();
 
         return view('returns.index', ['kind' => 'sale', 'returns' => $returns]);
     }
@@ -52,6 +58,19 @@ class SaleReturnController extends Controller
         return redirect()->route('sale-returns.show', $return)->with('success', 'Return ' . $return->return_no . ' recorded and stock restored.');
     }
 
+    public function cancel(Request $request, SaleReturn $saleReturn, ReturnService $service)
+    {
+        abort_unless($request->user()->isAdmin(), 403, 'Only an administrator can cancel a return.');
+        $data = $request->validate(['reason' => ['required', 'string', 'max:255']]);
+
+        try {
+            $service->cancelSaleReturn($saleReturn, $data['reason']);
+        } catch (BusinessException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return redirect()->route('sales.show', $saleReturn->sale_id)->with('success', 'Return cancelled. Stock and balance were reversed.');
+    }
     public function show(SaleReturn $saleReturn)
     {
         $saleReturn->load(['sale', 'customer', 'user', 'items.product', 'items.batch']);

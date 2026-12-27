@@ -5,6 +5,9 @@ namespace App\Services;
 use App\Exceptions\BusinessException;
 use App\Models\Customer;
 use App\Models\Payment;
+use App\Models\PaymentAllocation;
+use App\Models\Purchase;
+use App\Models\Sale;
 use App\Models\Supplier;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -12,6 +15,9 @@ use Illuminate\Support\Facades\DB;
 /**
  * Money in from customers (receipt) and money out to suppliers (payment).
  * Customer balance = what they owe us. Supplier balance = what we owe them.
+ *
+ * A payment taken with an invoice is already counted on that invoice. A payment taken without one
+ * is applied to the oldest open invoices, so each invoice's paid and due amounts stay correct.
  */
 class PaymentService
 {
@@ -54,8 +60,50 @@ class PaymentService
 
             $locked->decrement('balance', $amount);
 
+            if ($reference === null) {
+                $this->allocate($payment, $locked, $amount);
+            }
+
             return $payment;
         });
+    }
+
+    /**
+     * Applies a payment to the oldest open invoices of the party, first to last. Each invoice's paid figure
+     * goes up by the amount applied. Any amount left over (no open invoice) stays on the party balance only.
+     * Returns the amount that was applied to invoices.
+     */
+    public function allocate(Payment $payment, Model $party, float $amount): float
+    {
+        $isReceipt = $payment->isReceipt();
+        $query = $isReceipt
+            ? Sale::where('customer_id', $party->getKey())
+            : Purchase::where('supplier_id', $party->getKey());
+        $invoices = $query->where('status', 'posted')
+            ->lockForUpdate()->orderBy('invoice_date')->orderBy('id')->get();
+
+        $remaining = round($amount, 2);
+        foreach ($invoices as $invoice) {
+            if ($remaining <= 0) {
+                break;
+            }
+            $due = round((float) $invoice->total - (float) $invoice->returned - ((float) $invoice->paid - (float) $invoice->refunded), 2);
+            if ($due <= 0) {
+                continue;
+            }
+
+            $apply = min($due, $remaining);
+            $invoice->update(['paid' => round((float) $invoice->paid + $apply, 2)]);
+            PaymentAllocation::create([
+                'payment_id' => $payment->id,
+                'sale_id' => $isReceipt ? $invoice->id : null,
+                'purchase_id' => $isReceipt ? null : $invoice->id,
+                'amount' => $apply,
+            ]);
+            $remaining = round($remaining - $apply, 2);
+        }
+
+        return round($amount - $remaining, 2);
     }
 
     /**
@@ -77,9 +125,26 @@ class PaymentService
             $partyId = $locked->isReceipt() ? $locked->customer_id : $locked->supplier_id;
             $party::whereKey($partyId)->lockForUpdate()->firstOrFail()->increment('balance', (float) $locked->amount);
 
+            $this->reverseAllocations($locked);
+
             $locked->update(['status' => 'void', 'void_reason' => $reason, 'voided_at' => now()]);
 
             return $locked;
         });
+    }
+
+    /** Takes the payment's amounts back off the invoices it was applied to. */
+    private function reverseAllocations(Payment $payment): void
+    {
+        foreach (PaymentAllocation::where('payment_id', $payment->id)->get() as $allocation) {
+            if ($allocation->sale_id) {
+                $invoice = Sale::whereKey($allocation->sale_id)->lockForUpdate()->firstOrFail();
+            } else {
+                $invoice = Purchase::whereKey($allocation->purchase_id)->lockForUpdate()->firstOrFail();
+            }
+            $invoice->update(['paid' => round((float) $invoice->paid - (float) $allocation->amount, 2)]);
+        }
+
+        PaymentAllocation::where('payment_id', $payment->id)->delete();
     }
 }

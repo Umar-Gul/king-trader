@@ -76,6 +76,7 @@ Route::middleware(['auth', EnsureUserActive::class])->group(function () {
     Route::middleware($can('sales'))->group(function () {
         Route::get('sales/{sale}/print', [SaleController::class, 'print'])->name('sales.print');
         Route::post('sales/{sale}/void', [SaleController::class, 'void'])->name('sales.void');
+        Route::post('sales/{sale}/date', [SaleController::class, 'changeDate'])->name('sales.date');
         Route::resource('sales', SaleController::class)->only(['index', 'create', 'store', 'show']);
     });
 
@@ -86,9 +87,11 @@ Route::middleware(['auth', EnsureUserActive::class])->group(function () {
 
         Route::get('purchases/{purchase}/print', [PurchaseController::class, 'print'])->name('purchases.print');
         Route::post('purchases/{purchase}/void', [PurchaseController::class, 'void'])->name('purchases.void');
+        Route::post('purchases/{purchase}/date', [PurchaseController::class, 'changeDate'])->name('purchases.date');
         Route::delete('purchases/{purchase}', [PurchaseController::class, 'destroy'])->name('purchases.destroy');
         Route::post('purchases/import-csv', [PurchaseController::class, 'importCsv'])->name('purchases.import-csv');
         Route::get('purchases/import-template', [PurchaseController::class, 'importTemplate'])->name('purchases.import-template');
+        Route::post('purchases/products/quick', [PurchaseController::class, 'quickProduct'])->name('purchases.products.quick');
         Route::resource('purchases', PurchaseController::class)->only(['index', 'create', 'store', 'show']);
 
                 Route::get('demand-lists', [DemandListController::class, 'index'])->name('demand-lists.index');
@@ -115,6 +118,7 @@ Route::middleware(['auth', EnsureUserActive::class])->group(function () {
     });
 
     Route::middleware($can('returns'))->group(function () {
+        Route::post('sale-returns/{saleReturn}/cancel', [SaleReturnController::class, 'cancel'])->name('sale-returns.cancel');
         Route::resource('sale-returns', SaleReturnController::class)->only(['index', 'create', 'store', 'show']);
         Route::resource('purchase-returns', PurchaseReturnController::class)->only(['index', 'create', 'store', 'show']);
     });

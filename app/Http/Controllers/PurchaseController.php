@@ -3,28 +3,37 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\BusinessException;
+use App\Models\Category;
 use App\Models\Product;
+use App\Models\ProductList;
 use App\Models\Purchase;
 use App\Models\Supplier;
 use App\Services\PurchaseService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class PurchaseController extends Controller
 {
     public function index(Request $request)
     {
         $purchases = Purchase::with('supplier')
+            ->select('purchases.*')
+            ->leftJoin('suppliers', 'suppliers.id', '=', 'purchases.supplier_id')
             ->when($request->filled('q'), function ($q) use ($request) {
                 $s = '%' . $request->q . '%';
-                $q->where(fn ($w) => $w->where('invoice_no', 'like', $s)->orWhere('supplier_ref', 'like', $s)
-                    ->orWhereHas('supplier', fn ($c) => $c->where('name', 'like', $s)));
+                $q->where(fn ($w) => $w->where('purchases.invoice_no', 'like', $s)->orWhere('purchases.supplier_ref', 'like', $s)
+                    ->orWhere('suppliers.name', 'like', $s));
             })
-            ->when($request->filled('supplier'), fn ($q) => $q->where('supplier_id', $request->supplier))
-            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->status))
-            ->when($request->filled('from'), fn ($q) => $q->whereDate('invoice_date', '>=', $request->from))
-            ->when($request->filled('to'), fn ($q) => $q->whereDate('invoice_date', '<=', $request->to))
-            ->latest('invoice_date')->latest('id')
+            ->when($request->filled('supplier'), fn ($q) => $q->where('purchases.supplier_id', $request->supplier))
+            ->when($request->filled('status'), fn ($q) => $q->where('purchases.status', $request->status))
+            ->when($request->filled('from'), fn ($q) => $q->whereDate('purchases.invoice_date', '>=', $request->from))
+            ->when($request->filled('to'), fn ($q) => $q->whereDate('purchases.invoice_date', '<=', $request->to))
+            ->orderByRaw('suppliers.name IS NULL')
+            ->orderByRaw('LOWER(suppliers.name)')
+            ->orderByDesc('purchases.invoice_date')
+            ->orderByDesc('purchases.id')
             ->paginate(20)->withQueryString();
 
         return view('purchases.index', ['purchases' => $purchases]);
@@ -47,6 +56,7 @@ class PurchaseController extends Controller
             'suppliers' => Supplier::where('is_active', true)->orderBy('name')->get(),
             'selectedSupplier' => old('supplier_id', $request->query('supplier')),
             'oldLines' => $oldLines,
+            'productLists' => ProductList::orderBy('name')->get(['id', 'name']),
         ]);
     }
 
@@ -81,6 +91,60 @@ class PurchaseController extends Controller
         $request->session()->forget('import_purchase_lines');
 
         return redirect()->route('purchases.show', $purchase)->with('success', 'Purchase ' . $purchase->invoice_no . ' posted and stock received.');
+    }
+
+    /** Create a product from the purchase form and add it to a reusable product list. */
+    public function quickProduct(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:200'],
+            'unit_cost' => ['required', 'numeric', 'min:0', 'max:99999999'],
+            'quantity' => ['required', 'integer', 'min:1', 'max:10000000'],
+            'list_id' => ['nullable', 'required_without:new_list', 'exists:product_lists,id'],
+            'new_list' => ['nullable', 'required_without:list_id', 'string', 'max:100', Rule::unique('product_lists', 'name')],
+        ], [
+            'list_id.required_without' => 'Choose a product list or enter a new list name.',
+            'new_list.required_without' => 'Choose a product list or enter a new list name.',
+        ]);
+
+        $product = DB::transaction(function () use ($data) {
+            $category = Category::where('is_active', true)->orderBy('id')->first();
+            if (! $category) {
+                $category = Category::create(['name' => 'General', 'is_active' => true]);
+            }
+
+            $product = Product::create([
+                'category_id' => $category->id,
+                'name' => $data['name'],
+                'unit' => 'Piece',
+                'purchase_price' => $data['unit_cost'],
+                'wholesale_price' => 0,
+                'reorder_level' => 0,
+                'has_expiry' => false,
+                'is_active' => true,
+            ]);
+            $product->update(['sku' => 'KT-' . str_pad((string) $product->id, 6, '0', STR_PAD_LEFT)]);
+
+            $list = filled($data['new_list'] ?? null)
+                ? ProductList::create(['name' => trim($data['new_list'])])
+                : ProductList::findOrFail($data['list_id']);
+            $list->products()->attach($product->id);
+
+            return $product;
+        });
+
+        return response()->json([
+            'product' => [
+                'id' => $product->id,
+                'name' => $product->name,
+                'sku' => $product->sku,
+                'unit' => $product->unit,
+                'stock' => 0,
+                'price' => (float) $product->purchase_price,
+                'quantity' => (int) $data['quantity'],
+                'unit_cost' => (float) $data['unit_cost'],
+            ],
+        ], 201);
     }
 
     /** Lines from the last product CSV import, used by Purchase All. */
@@ -272,6 +336,20 @@ class PurchaseController extends Controller
         return view('purchases.print', ['purchase' => $purchase]);
     }
 
+    public function changeDate(Request $request, Purchase $purchase)
+    {
+        abort_unless($request->user()->isAdmin(), 403, 'Only an administrator can change a purchase date.');
+        $data = $request->validate(['invoice_date' => ['required', 'date', 'before_or_equal:today']]);
+
+        if ($purchase->isVoid()) {
+            return back()->with('error', 'A cancelled purchase cannot be changed.');
+        }
+
+        $purchase->invoice_date = $data['invoice_date'];
+        $purchase->save();
+
+        return back()->with('success', 'Purchase date changed to ' . $data['invoice_date'] . '.');
+    }
     public function void(Request $request, Purchase $purchase, PurchaseService $service)
     {
         abort_unless($request->user()->isAdmin(), 403, 'Only an administrator can cancel a purchase.');

@@ -24,7 +24,7 @@
 
 <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
     <x-stat-card title="Invoice total" :money="$purchase->total" icon="truck" tone="navy" />
-    <x-stat-card title="Paid" :money="$purchase->paid" icon="cash" tone="green" />
+    <x-stat-card title="Paid" :money="max((float) $purchase->paid - (float) $purchase->refunded, 0)" icon="cash" tone="green" />
     <x-stat-card title="Returns credited" :money="$purchase->returned" icon="swap" tone="amber" />
     <x-stat-card title="Still payable on invoice" :money="$purchase->isVoid() ? 0 : max($purchase->due, 0)" icon="alert" :tone="$purchase->due > 0 && ! $purchase->isVoid() ? 'red' : 'green'" />
 </div>
@@ -81,6 +81,16 @@
 </div>
 @endif
 
+@if (! $purchase->isVoid() && auth()->user()->isAdmin())
+<details class="card mt-6">
+    <summary class="cursor-pointer px-5 py-3.5 text-sm font-semibold text-slate-700">Change purchase date (administrator)</summary>
+    <form method="POST" action="{{ route('purchases.date', $purchase) }}" class="card-body flex flex-wrap items-end gap-3 border-t border-slate-200">
+        @csrf
+        <div><label for="invoice_date" class="label">Correct date</label><input id="invoice_date" type="date" name="invoice_date" value="{{ $purchase->invoice_date->format('Y-m-d') }}" max="{{ now()->format('Y-m-d') }}" required class="input"></div>
+        <button type="submit" class="btn btn-outline">Save date</button>
+    </form>
+</details>
+@endif
 @if (! $purchase->isVoid() && auth()->user()->isAdmin() && $purchase->returns->isEmpty())
 <details class="card mt-6">
     <summary class="cursor-pointer px-5 py-3.5 text-sm font-semibold text-red-700">Cancel this purchase (administrator)</summary>
@@ -95,11 +105,16 @@
 @if ($purchase->isVoid() && auth()->user()->isAdmin())
 <details class="card mt-6">
     <summary class="cursor-pointer px-5 py-3.5 text-sm font-semibold text-red-700">Delete this cancelled purchase (administrator)</summary>
-    @if ($purchase->returns->isNotEmpty())
+    @if ($purchase->returns->isNotEmpty() || $hasPaymentAllocations)
         <div class="card-body border-t border-slate-200">
             <div class="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                 <p class="font-semibold">This purchase cannot be deleted.</p>
-                <p class="mt-1">It has purchase returns linked to it. Those records must stay for the accounts.</p>
+                @if ($purchase->returns->isNotEmpty())
+                    <p class="mt-1">It has purchase returns linked to it. Those records must stay for the accounts.</p>
+                @endif
+                @if ($hasPaymentAllocations)
+                    <p class="mt-1">It has payment allocations linked to it. Those records must stay for the accounts.</p>
+                @endif
             </div>
         </div>
     @else

@@ -17,6 +17,8 @@ class InventoryController extends Controller
         $status = $request->input('status', 'instock');
 
         $batches = Batch::with('product.category')
+            ->select('batches.*')
+            ->join('products', 'products.id', '=', 'batches.product_id')
             ->when($request->filled('q'), function ($q) use ($request) {
                 $s = '%' . $request->q . '%';
                 $q->where(fn ($w) => $w->where('batch_no', 'like', $s)
@@ -26,6 +28,7 @@ class InventoryController extends Controller
             ->when($status === 'expired', fn ($q) => $q->inStock()->expired())
             ->when($status === 'near', fn ($q) => $q->inStock()->nearExpiry())
             ->when($status === 'empty', fn ($q) => $q->where('batches.quantity', 0))
+            ->orderByRaw('LOWER(products.name)')
             ->orderByRaw('batches.expiry_date is null')
             ->orderBy('batches.expiry_date')
             ->orderBy('batches.id')

@@ -89,6 +89,34 @@ class ReturnService
         });
     }
 
+    /** Cancels a sale return: takes the returned stock back out, reverses the balance and refund, and hides it from history. */
+    public function cancelSaleReturn(SaleReturn $return, string $reason): SaleReturn
+    {
+        return DB::transaction(function () use ($return, $reason) {
+            $locked = SaleReturn::whereKey($return->id)->lockForUpdate()->firstOrFail();
+
+            if ($locked->status === 'void') {
+                throw new BusinessException('This return is already cancelled.');
+            }
+
+            $sale = Sale::whereKey($locked->sale_id)->lockForUpdate()->firstOrFail();
+
+            foreach ($locked->items()->get() as $row) {
+                $item = SaleItem::whereKey($row->sale_item_id)->lockForUpdate()->firstOrFail();
+                $this->stock->withdraw($item->batch, (int) $row->quantity, StockMovement::SALE_VOID, $locked, 'Return ' . $locked->return_no . ' cancelled');
+                $item->decrement('returned_qty', (int) $row->quantity);
+            }
+
+            $sale->decrement('returned', (float) $locked->total);
+            $sale->decrement('refunded', (float) $locked->refund_amount);
+            Customer::whereKey($locked->customer_id)->lockForUpdate()->firstOrFail()
+                ->decrement('balance', round((float) $locked->refund_amount - (float) $locked->total, 2));
+
+            $locked->update(['status' => 'void', 'void_reason' => $reason, 'voided_at' => now()]);
+
+            return $locked;
+        });
+    }
     /** @param array<int,int|string> $quantities  purchase_item_id => quantity to return */
     public function purchaseReturn(Purchase $purchase, array $quantities, float $refund, $date, ?string $notes): PurchaseReturn
     {

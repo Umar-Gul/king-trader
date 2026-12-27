@@ -38,9 +38,9 @@
                     <td class="whitespace-nowrap">{{ $s->invoice_date->format('d M Y') }}</td>
                     <td>{{ $s->customer->name }}</td>
                     <td class="num"><x-money :value="$s->total" /></td>
-                    <td class="num"><x-money :value="$s->paid" /></td>
+                    <td class="num"><x-money :value="max((float) $s->paid - (float) $s->refunded, 0)" /></td>
                     <td class="num {{ $s->due > 0 && ! $s->isVoid() ? 'font-semibold text-red-600' : '' }}"><x-money :value="$s->isVoid() ? 0 : $s->due" /></td>
-                    <td><span class="badge {{ $s->isVoid() ? 'badge-gray' : 'badge-green' }}">{{ $s->isVoid() ? 'Cancelled' : 'Posted' }}</span></td>
+                    <td><span class="badge {{ $s->isVoid() ? 'badge-gray' : ($s->due <= 0 ? 'badge-green' : 'badge-amber') }}">{{ $s->isVoid() ? 'Cancelled' : ($s->due <= 0 ? 'Paid' : ((float) $s->paid > 0 ? 'Partly paid' : 'Due')) }}</span></td>
                     <td class="num whitespace-nowrap">
                         <a href="{{ route('sales.show', $s) }}" class="btn btn-outline btn-sm"><x-icon name="eye" class="h-4 w-4" /> View</a>
                         <a href="{{ route('sales.print', $s) }}" target="_blank" class="btn btn-outline btn-sm">Print</a>

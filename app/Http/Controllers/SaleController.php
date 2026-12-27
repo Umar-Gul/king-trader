@@ -16,15 +16,20 @@ class SaleController extends Controller
     public function index(Request $request)
     {
         $sales = Sale::with('customer')
+            ->select('sales.*')
+            ->leftJoin('customers', 'customers.id', '=', 'sales.customer_id')
             ->when($request->filled('q'), function ($q) use ($request) {
                 $s = '%' . $request->q . '%';
-                $q->where(fn ($w) => $w->where('invoice_no', 'like', $s)->orWhereHas('customer', fn ($c) => $c->where('name', 'like', $s)));
+                $q->where(fn ($w) => $w->where('sales.invoice_no', 'like', $s)->orWhere('customers.name', 'like', $s));
             })
-            ->when($request->filled('customer'), fn ($q) => $q->where('customer_id', $request->customer))
-            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->status))
-            ->when($request->filled('from'), fn ($q) => $q->whereDate('invoice_date', '>=', $request->from))
-            ->when($request->filled('to'), fn ($q) => $q->whereDate('invoice_date', '<=', $request->to))
-            ->latest('invoice_date')->latest('id')
+            ->when($request->filled('customer'), fn ($q) => $q->where('sales.customer_id', $request->customer))
+            ->when($request->filled('status'), fn ($q) => $q->where('sales.status', $request->status))
+            ->when($request->filled('from'), fn ($q) => $q->whereDate('sales.invoice_date', '>=', $request->from))
+            ->when($request->filled('to'), fn ($q) => $q->whereDate('sales.invoice_date', '<=', $request->to))
+            ->orderByRaw('customers.name IS NULL')
+            ->orderByRaw('LOWER(customers.name)')
+            ->orderByDesc('sales.invoice_date')
+            ->orderByDesc('sales.id')
             ->paginate(20)->withQueryString();
 
         return view('sales.index', ['sales' => $sales]);
@@ -67,6 +72,26 @@ class SaleController extends Controller
             }
         }
 
+        if ($request->filled('from_sale')) {
+            $source = Sale::with('items.product')->find($request->integer('from_sale'));
+
+            if ($source && ! $source->isVoid()) {
+                $oldLines = $source->items
+                    ->filter(fn ($item) => $item->product && $item->product->is_active)
+                    ->sortBy(fn ($item) => mb_strtolower($item->product->name))
+                    ->map(function ($item) {
+                        $sellable = (int) DB::table('batches')
+                            ->where('product_id', $item->product_id)
+                            ->where('quantity', '>', 0)
+                            ->where(fn ($q) => $q->whereNull('expiry_date')->orWhereDate('expiry_date', '>=', today()))
+                            ->sum('quantity');
+                        $qty = min((int) $item->quantity, $sellable);
+
+                        return $qty > 0 ? ['product_id' => $item->product_id, 'quantity' => $qty, 'unit_price' => null] : null;
+                    })
+                    ->filter()->values();
+            }
+        }
         $productData = Product::where('is_active', true)
             ->orderBy('name')
             ->get(['id', 'name', 'sku', 'unit'])
@@ -128,6 +153,20 @@ class SaleController extends Controller
         return view('sales.print', ['sale' => $sale]);
     }
 
+    public function changeDate(Request $request, Sale $sale)
+    {
+        abort_unless($request->user()->isAdmin(), 403, 'Only an administrator can change an invoice date.');
+        $data = $request->validate(['invoice_date' => ['required', 'date', 'before_or_equal:today']]);
+
+        if ($sale->isVoid()) {
+            return back()->with('error', 'A cancelled invoice cannot be changed.');
+        }
+
+        $sale->invoice_date = $data['invoice_date'];
+        $sale->save();
+
+        return back()->with('success', 'Invoice date changed to ' . $data['invoice_date'] . '.');
+    }
     public function void(Request $request, Sale $sale, SaleService $service)
     {
         abort_unless($request->user()->isAdmin(), 403, 'Only an administrator can cancel an invoice.');

@@ -138,6 +138,58 @@ if (form) {
     JSON.parse(form.dataset.old || '[]').forEach((l) => addRow(l, l));
     recalc();
 
+    if (kind === 'purchase' && $('np-add')) {
+        const npAdd = $('np-add');
+        const npName = $('np-name');
+        const npCost = $('np-cost');
+        const npQty = $('np-qty');
+        const npList = $('np-list');
+        const npNewList = $('np-new-list');
+        const npFeedback = $('np-feedback');
+        const showNp = (message, ok) => {
+            npFeedback.textContent = message;
+            npFeedback.className = `text-sm ${ok ? 'text-green-700' : 'text-red-600'}`;
+        };
+
+        npList.addEventListener('change', () => npNewList.classList.toggle('hidden', npList.value !== 'new'));
+
+        npAdd.addEventListener('click', async () => {
+            const chosen = npList.value;
+            npAdd.disabled = true;
+            showNp('Adding…', true);
+            try {
+                const token = form.querySelector('input[name="_token"]').value;
+                const response = await fetch(form.dataset.newProduct, {
+                    method: 'POST',
+                    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
+                    body: JSON.stringify({
+                        name: npName.value.trim(),
+                        unit_cost: npCost.value,
+                        quantity: npQty.value,
+                        list_id: chosen && chosen !== 'new' ? chosen : null,
+                        new_list: chosen === 'new' ? npNewList.value.trim() : '',
+                    }),
+                });
+                const result = await response.json();
+                if (!response.ok) {
+                    const first = result.errors ? Object.values(result.errors).flat()[0] : null;
+                    showNp(first || result.message || 'The product could not be added.', false);
+                    return;
+                }
+                addRow(result.product, result.product);
+                npName.value = '';
+                npCost.value = '';
+                npQty.value = '1';
+                npNewList.value = '';
+                showNp(`${result.product.name} added to this purchase and to the list.`, true);
+            } catch (error) {
+                showNp('Could not reach the server. Check your connection and try again.', false);
+            } finally {
+                npAdd.disabled = false;
+            }
+        });
+    }
+
     if (kind === 'purchase') {
         const csvInput = $('purchase-csv');
         const csvButton = $('purchase-csv-load');

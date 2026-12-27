@@ -13,11 +13,17 @@ class PurchaseReturnController extends Controller
     public function index(Request $request)
     {
         $returns = PurchaseReturn::with(['purchase', 'supplier'])
+            ->select('purchase_returns.*')
+            ->leftJoin('suppliers', 'suppliers.id', '=', 'purchase_returns.supplier_id')
             ->when($request->filled('q'), function ($q) use ($request) {
                 $s = '%' . $request->q . '%';
-                $q->where(fn ($w) => $w->where('return_no', 'like', $s)->orWhereHas('supplier', fn ($c) => $c->where('name', 'like', $s)));
+                $q->where(fn ($w) => $w->where('purchase_returns.return_no', 'like', $s)->orWhere('suppliers.name', 'like', $s));
             })
-            ->latest('return_date')->latest('id')->paginate(20)->withQueryString();
+            ->orderByRaw('suppliers.name IS NULL')
+            ->orderByRaw('LOWER(suppliers.name)')
+            ->orderByDesc('purchase_returns.return_date')
+            ->orderByDesc('purchase_returns.id')
+            ->paginate(20)->withQueryString();
 
         return view('returns.index', ['kind' => 'purchase', 'returns' => $returns]);
     }

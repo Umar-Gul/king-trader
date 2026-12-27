@@ -55,7 +55,7 @@ class LookupController extends Controller
                     [$term, $term, $term, $prefix, $prefix, $prefix, $s, $s]
                 )
                 ->when(
-                    $request->query('for') === 'purchase',
+                    in_array($request->query('for'), ['purchase', 'sale'], true),
                     fn ($query) => $query->orderByDesc('products.id'),
                     fn ($query) => $query->orderBy('products.name')
                 )

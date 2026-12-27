@@ -122,7 +122,7 @@ class SaleService
             if ($locked->status !== 'posted') {
                 throw new BusinessException('This invoice is already cancelled.');
             }
-            if ($locked->returns()->exists()) {
+            if ($locked->returns()->where('status', '!=', 'void')->exists()) {
                 throw new BusinessException('This invoice has returns against it and cannot be cancelled.');
             }
 

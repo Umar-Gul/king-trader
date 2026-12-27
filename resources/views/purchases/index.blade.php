@@ -38,9 +38,9 @@
                     <td class="whitespace-nowrap">{{ $p->invoice_date->format('d M Y') }}</td>
                     <td>{{ $p->supplier->name }}</td>
                     <td class="num"><x-money :value="$p->total" /></td>
-                    <td class="num"><x-money :value="$p->paid" /></td>
+                    <td class="num"><x-money :value="max((float) $p->paid - (float) $p->refunded, 0)" /></td>
                     <td class="num {{ $p->due > 0 && ! $p->isVoid() ? 'font-semibold text-red-600' : '' }}"><x-money :value="$p->isVoid() ? 0 : $p->due" /></td>
-                    <td><span class="badge {{ $p->isVoid() ? 'badge-gray' : 'badge-green' }}">{{ $p->isVoid() ? 'Cancelled' : 'Posted' }}</span></td>
+                    <td><span class="badge {{ $p->isVoid() ? 'badge-gray' : ($p->due <= 0 ? 'badge-green' : 'badge-amber') }}">{{ $p->isVoid() ? 'Cancelled' : ($p->due <= 0 ? 'Paid' : ((float) $p->paid > 0 ? 'Partly paid' : 'Due')) }}</span></td>
                     <td class="num whitespace-nowrap">
                         <a href="{{ route('purchases.show', $p) }}" class="btn btn-outline btn-sm"><x-icon name="eye" class="h-4 w-4" /> View</a>
                         <a href="{{ route('purchases.print', $p) }}" target="_blank" class="btn btn-outline btn-sm">Print</a>
